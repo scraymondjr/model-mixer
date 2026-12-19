@@ -3,15 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:server": "tsx watch server/index.ts",
     "dev:ui": "vite",
     "start": "tsx server/index.ts",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node scripts/lint.mjs && tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build"
+    "build": "node scripts/lint.mjs && tsc --noEmit && vite build",
+    "lint": "node scripts/lint.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.0",
