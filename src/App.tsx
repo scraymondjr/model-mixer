@@ -61,7 +61,7 @@ export function App() {
     })();
   }, []);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [session?.transcript.length]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [session?.transcript.length]);
 
   async function openSession(id: string) {
     try {
