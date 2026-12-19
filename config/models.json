@@ -1,0 +1,38 @@
+{
+  "slots": {
+    "main": {
+      "provider": "mock",
+      "model": "mock-main",
+      "openrouter_model": "anthropic/claude-sonnet-4.5",
+      "price_in_per_m": null,
+      "price_cached_in_per_m": null,
+      "price_out_per_m": null,
+      "cache_ttl_s": 300
+    },
+    "specialist": {
+      "provider": "mock",
+      "model": "mock-specialist",
+      "openrouter_model": "openai/gpt-4.1",
+      "price_in_per_m": null,
+      "price_cached_in_per_m": null,
+      "price_out_per_m": null,
+      "cache_ttl_s": 300
+    },
+    "cheap": {
+      "provider": "mock",
+      "model": "mock-cheap",
+      "openrouter_model": "google/gemini-2.5-flash",
+      "price_in_per_m": null,
+      "price_cached_in_per_m": null,
+      "price_out_per_m": null,
+      "cache_ttl_s": 300
+    }
+  },
+  "defaults": {
+    "mode": 0,
+    "window_turns": 2,
+    "summary_target_tokens": 500,
+    "max_delegations_per_turn": 2,
+    "budget_usd": 2.0
+  }
+}

@@ -1,0 +1,17 @@
+import { loadConfig } from "../config.js";
+import type { ProviderName, SlotConfig } from "../../shared/types.js";
+import { createMockProvider } from "./mock.js";
+import { createOpenRouterProvider } from "./openrouter.js";
+import type { Provider } from "./types.js";
+
+const mock = createMockProvider();
+const openrouter = createOpenRouterProvider((model) => {
+  const slots = Object.values(loadConfig().slots);
+  const s = slots.find((x) => x.openrouter_model === model || x.model === model);
+  return s ? { in: s.price_in_per_m, cachedIn: s.price_cached_in_per_m, out: s.price_out_per_m } : undefined;
+});
+
+export function getProvider(name: ProviderName): Provider {
+  return name === "openrouter" ? openrouter : mock;
+}
+export type { Provider, SlotConfig };

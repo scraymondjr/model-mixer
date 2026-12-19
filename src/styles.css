@@ -1,0 +1,57 @@
+:root { font-family: system-ui, sans-serif; color: #1c1f24; background: #f5f6f8; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.app { display: flex; flex-direction: column; height: 100vh; }
+header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: #fff; border-bottom: 1px solid #dde0e5; }
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 8px; }
+h2 small { font-weight: normal; color: #6b7280; }
+.badge { background: #e8eefc; color: #2b4a9a; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+.export { margin-left: auto; font-size: 13px; }
+main { flex: 1; display: grid; grid-template-columns: 1fr 380px; min-height: 0; }
+.chat { display: flex; flex-direction: column; min-height: 0; padding: 12px 16px; }
+.transcript { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 80%; padding: 8px 12px; border-radius: 8px; background: #fff; border: 1px solid #dde0e5; white-space: pre-wrap; }
+.msg.user { align-self: flex-end; background: #e8eefc; border-color: #c9d6f7; }
+.who { font-size: 11px; color: #6b7280; margin-bottom: 2px; }
+form { display: flex; gap: 8px; margin-top: 10px; }
+textarea { flex: 1; height: 64px; padding: 8px; font: inherit; resize: none; border: 1px solid #c8ccd2; border-radius: 6px; }
+button { padding: 0 20px; border: 0; border-radius: 6px; background: #2b4a9a; color: #fff; font: inherit; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+aside { border-left: 1px solid #dde0e5; background: #fff; padding: 12px 16px; overflow-y: auto; }
+aside ul { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+aside li { padding: 6px 0; border-bottom: 1px solid #eef0f3; word-break: break-word; }
+li.error { color: #b42318; }
+.hint { color: #6b7280; font-size: 13px; }
+.error { background: #fdecea; color: #b42318; padding: 8px 12px; border-radius: 6px; margin-top: 8px; font-size: 13px; }
+main { grid-template-columns: minmax(0, 1fr) minmax(420px, 46%); }
+header select { max-width: 260px; }
+button.small { padding: 3px 10px; font-size: 12px; margin-left: 8px; }
+button.secondary { background: #e8eaee; color: #1c1f24; }
+form select { align-self: flex-start; max-width: 190px; padding: 6px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid #dde0e5; margin-bottom: 8px; }
+.tab { background: none; color: #4b5563; padding: 6px 12px; border-radius: 6px 6px 0 0; }
+.tab.active { background: #e8eefc; color: #2b4a9a; font-weight: 600; }
+.totals { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; padding: 6px 8px; background: #f5f6f8; border-radius: 6px; margin-bottom: 8px; align-items: center; }
+.exportbtn { margin-left: auto; background: #2b4a9a; color: #fff; padding: 3px 10px; border-radius: 6px; text-decoration: none; }
+table.calls { width: 100%; border-collapse: collapse; font-size: 11px; }
+table.calls th { text-align: left; color: #6b7280; font-weight: 500; padding: 3px 4px; }
+table.calls td { padding: 4px; border-top: 1px solid #eef0f3; }
+tr.row { cursor: pointer; }
+tr.row:hover, tr.row.open { background: #f0f4ff; }
+tr.detail td { background: #fafbfc; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0 8px; }
+dt { color: #6b7280; } dd { margin: 0; }
+.prompthead { font-weight: 600; margin: 6px 0; }
+.pmsg pre { white-space: pre-wrap; word-break: break-word; margin: 2px 0 8px; background: #fff; border: 1px solid #e3e6ea; padding: 6px; border-radius: 4px; max-height: 240px; overflow: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #eef0f3; color: #1c1f24; border: 1px solid #d3d7dd; margin-right: 4px; }
+button.chip.on { background: #dff3e4; border-color: #8fcf9f; }
+.chip.sent { background: #fff; }
+.hintbox { margin-top: 8px; padding: 8px 12px; background: #fff8e1; border: 1px solid #f0d98a; border-radius: 6px; font-size: 13px; }
+.hinttext { margin: 4px 0; font-style: italic; }
+.idle { color: #92400e; font-weight: 600; margin-bottom: 4px; }
+.paste { display: flex; gap: 6px; margin-top: 8px; }
+.paste input { width: 160px; }
+.paste textarea { height: 48px; }
+form { align-items: stretch; }

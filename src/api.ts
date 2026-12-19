@@ -1,0 +1,28 @@
+// Thin HTTP client. No business logic: every call maps 1:1 to a server endpoint.
+import type {
+  ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent, TurnResponse,
+} from "../shared/types";
+
+async function j<T>(res: Response): Promise<T> {
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  return body as T;
+}
+const post = (url: string, body: unknown) =>
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const api = {
+  config: () => fetch("/api/config").then(j<ConfigResponse>),
+  scenarios: () => fetch("/api/scenarios").then(j<Scenario[]>),
+  sessions: () => fetch("/api/sessions").then(j<SessionListItem[]>),
+  createSession: (scenario?: string) => post("/api/sessions", { mode: 0, scenario }).then(j<Session>),
+  session: (id: string) => fetch(`/api/sessions/${id}`).then(j<Session>),
+  summary: (id: string) => fetch(`/api/sessions/${id}/summary`).then(j<SessionTotals>),
+  hint: (id: string) => fetch(`/api/sessions/${id}/hint`).then(j<ScenarioHint>),
+  sendTurn: (id: string, text: string, slot: SlotName, attachments: string[]) =>
+    post(`/api/sessions/${id}/turns`, { text, slot, attachments }).then(j<TurnResponse>),
+  addAttachment: (id: string, name: string, text: string) =>
+    post(`/api/sessions/${id}/attachments`, { name, text }).then(j<{ name: string; chars: number }>),
+  events: (id: string) => fetch(`/api/sessions/${id}/events`).then(j<TraceEvent[]>),
+  exportUrl: (id: string) => `/api/sessions/${id}/export`,
+};

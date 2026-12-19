@@ -1,0 +1,155 @@
+import type { ChatRequest, ChatResult, ToolCall } from "../../shared/types.js";
+import type { Prices, Provider } from "./types.js";
+
+const URL = "https://openrouter.ai/api/v1/chat/completions";
+
+export function computeCost(
+  prices: Prices | undefined,
+  input: number,
+  cached: number,
+  output: number,
+): number | null {
+  if (!prices || prices.in == null || prices.out == null) return null;
+  const cachedPrice = prices.cachedIn ?? prices.in;
+  return ((input - cached) * prices.in + cached * cachedPrice + output * prices.out) / 1e6;
+}
+
+/** Remove anything that looks like a credential before it can be logged. */
+export function redact(s: string): string {
+  let out = s;
+  for (const k of [
+    process.env.OPENROUTER_API_KEY,
+    process.env.ANTHROPIC_API_KEY,
+    process.env.OPENAI_API_KEY,
+    process.env.GEMINI_API_KEY,
+  ]) {
+    if (k && k.length >= 8) out = out.split(k).join("[redacted]");
+  }
+  return out.replace(/sk-[A-Za-z0-9_-]{16,}/g, "[redacted]");
+}
+
+export function createOpenRouterProvider(getPrices: (model: string) => Prices | undefined): Provider {
+  return {
+    name: "openrouter",
+    async chat(req: ChatRequest, onToken) {
+      const apiKey = process.env.OPENROUTER_API_KEY;
+      if (!apiKey) throw new Error("OPENROUTER_API_KEY is not set (add it to .env)");
+
+      const stream = Boolean(onToken);
+      // Logged body: contains no keys or auth headers (those live only in the header below).
+      const body: Record<string, unknown> = {
+        model: req.model,
+        messages: req.messages,
+        usage: { include: true },
+        stream,
+      };
+      if (stream) body.stream_options = { include_usage: true };
+      if (req.tools) body.tools = req.tools;
+      if (req.response_format) body.response_format = req.response_format;
+      if (req.max_tokens != null) body.max_tokens = req.max_tokens;
+      if (req.temperature != null) body.temperature = req.temperature;
+
+      const start = performance.now();
+      let res: Response;
+      try {
+        res = await fetch(URL, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (e) {
+        throw new Error(redact(`OpenRouter request failed: ${(e as Error).message}`));
+      }
+      if (!res.ok) {
+        const t = await res.text().catch(() => "");
+        throw new Error(redact(`OpenRouter ${res.status}: ${t.slice(0, 500)}`));
+      }
+
+      let text = "";
+      let ttft: number | null = null;
+      let usage: any = null;
+      const toolAcc = new Map<number, ToolCall>();
+      let rawResponse: unknown;
+
+      if (stream && res.body) {
+        const chunks: unknown[] = [];
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (!data || data === "[DONE]") continue;
+            let j: any;
+            try {
+              j = JSON.parse(data);
+            } catch {
+              continue;
+            }
+            chunks.push(j);
+            if (j.usage) usage = j.usage;
+            const delta = j.choices?.[0]?.delta;
+            if (delta?.content) {
+              if (ttft === null) ttft = Math.round(performance.now() - start);
+              text += delta.content;
+              onToken?.(delta.content);
+            }
+            for (const tc of delta?.tool_calls ?? []) {
+              const cur = toolAcc.get(tc.index ?? 0) ?? {
+                id: "",
+                type: "function" as const,
+                function: { name: "", arguments: "" },
+              };
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.function.name += tc.function.name;
+              if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+              toolAcc.set(tc.index ?? 0, cur);
+            }
+          }
+        }
+        rawResponse = { chunks };
+      } else {
+        const j: any = await res.json();
+        rawResponse = j;
+        text = j.choices?.[0]?.message?.content ?? "";
+        usage = j.usage;
+        for (const [i, tc] of (j.choices?.[0]?.message?.tool_calls ?? []).entries()) toolAcc.set(i, tc);
+      }
+      const latency = Math.round(performance.now() - start);
+
+      const input = usage?.prompt_tokens ?? 0;
+      const output = usage?.completion_tokens ?? 0;
+      const cachedRaw = usage?.prompt_tokens_details?.cached_tokens;
+      const cacheReported = typeof cachedRaw === "number";
+      const cached = cacheReported ? cachedRaw : 0;
+      const cost =
+        typeof usage?.cost === "number"
+          ? usage.cost
+          : computeCost(getPrices(req.model), input, cached, output);
+
+      const result: ChatResult = {
+        text,
+        tool_calls: [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v),
+        usage: {
+          input_tokens: input,
+          cached_input_tokens: cached,
+          output_tokens: output,
+          cost_usd: cost,
+          cache_reported: cacheReported,
+        },
+        latency_ms: latency,
+        ttft_ms: ttft,
+        raw_request: body,
+        raw_response: rawResponse,
+      };
+      return result;
+    },
+  };
+}

@@ -1,0 +1,58 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { resolve } from "node:path";
+import { sessionsDir } from "./config.js";
+import type { Mode, Session, SessionListItem, TraceEvent } from "../shared/types.js";
+
+const ID_RE = /^s_[A-Za-z0-9_-]{1,40}$/;
+export const validId = (id: string) => ID_RE.test(id);
+
+const jsonlPath = (id: string) => resolve(sessionsDir(), `${id}.jsonl`);
+const statePath = (id: string) => resolve(sessionsDir(), `${id}.state.json`);
+
+export function createSession(mode: Mode, scenario?: Session["scenario"], attachments: Record<string, string> = {}): Session {
+  mkdirSync(sessionsDir(), { recursive: true });
+  const id = `s_${new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}_${randomBytes(2).toString("hex")}`;
+  const s: Session = { id, created: new Date().toISOString(), mode, scenario, transcript: [], attachments: { ...attachments } };
+  saveSession(s);
+  writeFileSync(jsonlPath(id), "");
+  return s;
+}
+
+export function loadSession(id: string): Session | null {
+  if (!validId(id) || !existsSync(statePath(id))) return null;
+  return JSON.parse(readFileSync(statePath(id), "utf8")) as Session;
+}
+
+export function saveSession(s: Session): void {
+  writeFileSync(statePath(s.id), JSON.stringify(s, null, 2));
+}
+
+export function listSessions(): SessionListItem[] {
+  if (!existsSync(sessionsDir())) return [];
+  return readdirSync(sessionsDir())
+    .filter((f) => f.endsWith(".state.json"))
+    .map((f) => JSON.parse(readFileSync(resolve(sessionsDir(), f), "utf8")) as Session)
+    .map((s) => ({ id: s.id, created: s.created, mode: s.mode, turns: s.transcript.length, scenario: s.scenario }))
+    .sort((a, b) => b.created.localeCompare(a.created));
+}
+
+/** Append one trace event (one JSON line). */
+type Unstamped<T> = T extends unknown ? Omit<T, "ts"> : never;
+export function logEvent(e: Unstamped<TraceEvent>): void {
+  const line = JSON.stringify({ ts: new Date().toISOString(), ...e });
+  appendFileSync(jsonlPath((e as { session: string }).session), line + "\n");
+}
+
+export function readEvents(id: string): TraceEvent[] {
+  if (!validId(id) || !existsSync(jsonlPath(id))) return [];
+  return readFileSync(jsonlPath(id), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as TraceEvent);
+}
+
+export function readRawJsonl(id: string): string | null {
+  if (!validId(id) || !existsSync(jsonlPath(id))) return null;
+  return readFileSync(jsonlPath(id), "utf8");
+}

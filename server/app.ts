@@ -1,0 +1,117 @@
+import { Hono } from "hono";
+import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { ROOT, SLOT_NAMES, loadConfig, providerAvailable } from "./config.js";
+import { createSession, listSessions, loadSession, logEvent, readEvents, readRawJsonl, saveSession, validId } from "./sessions.js";
+import { HttpError, runTurn } from "./turns.js";
+import { computeTotals } from "./totals.js";
+import { SCENARIOS, getScenario, nextHint, scenarioIds } from "./scenarios.js";
+import type { ConfigResponse, Mode, Session, TurnRequest } from "../shared/types.js";
+
+export const app = new Hono();
+
+app.onError((err, c) => {
+  if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+  console.error("unhandled error:", err.message);
+  return c.json({ error: "internal error" }, 500);
+});
+
+app.get("/api/health", (c) => c.json({ ok: true, time: new Date().toISOString() }));
+
+app.get("/api/config", (c) => {
+  const cfg = loadConfig();
+  const slots = Object.fromEntries(
+    SLOT_NAMES.map((n) => [n, { ...cfg.slots[n], available: providerAvailable(cfg.slots[n].provider) }]),
+  ) as ConfigResponse["slots"];
+  const body: ConfigResponse = {
+    slots,
+    defaults: cfg.defaults,
+    providers: { mock: { available: true }, openrouter: { available: providerAvailable("openrouter") } },
+  };
+  return c.json(body);
+});
+
+app.get("/api/sessions", (c) => c.json(listSessions()));
+
+app.post("/api/sessions", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { mode?: number; scenario?: Session["scenario"] };
+  const mode = (body.mode ?? loadConfig().defaults.mode) as Mode;
+  if (mode !== 0) throw new HttpError(400, "only mode 0 is available until C3-C5");
+  if (body.scenario && !getScenario(body.scenario)) throw new HttpError(400, "bad scenario");
+  const sc = body.scenario ? getScenario(body.scenario) : undefined;
+  return c.json(createSession(mode, sc?.id, sc?.attachments), 201);
+});
+
+app.get("/api/scenarios", (c) => c.json(scenarioIds.map((id) => SCENARIOS[id])));
+app.get("/api/scenarios/:id", (c) => {
+  const sc = getScenario(c.req.param("id"));
+  if (!sc) throw new HttpError(404, "scenario not found");
+  return c.json(sc);
+});
+
+function need(id: string): Session {
+  if (!validId(id)) throw new HttpError(400, "bad session id");
+  const s = loadSession(id);
+  if (!s) throw new HttpError(404, "session not found");
+  return s;
+}
+
+app.get("/api/sessions/:id", (c) => c.json(need(c.req.param("id"))));
+app.get("/api/sessions/:id/summary", (c) => c.json(computeTotals(readEvents(need(c.req.param("id")).id))));
+app.get("/api/sessions/:id/hint", (c) => c.json(nextHint(need(c.req.param("id")))));
+
+app.post("/api/sessions/:id/turns", async (c) => {
+  const s = need(c.req.param("id"));
+  const body = (await c.req.json().catch(() => null)) as TurnRequest | null;
+  if (!body) throw new HttpError(400, "invalid JSON body");
+  return c.json(await runTurn(s, body));
+});
+
+app.post("/api/sessions/:id/mode", async (c) => {
+  const s = need(c.req.param("id"));
+  const body = (await c.req.json().catch(() => ({}))) as { mode?: number };
+  if (body.mode !== 0) throw new HttpError(400, "only mode 0 is available until C3-C5");
+  const from = s.mode;
+  s.mode = body.mode as Mode;
+  saveSession(s);
+  logEvent({ session: s.id, event: "mode_switch", turn: s.transcript.length, from, to: s.mode });
+  return c.json(s);
+});
+
+app.post("/api/sessions/:id/attachments", async (c) => {
+  const s = need(c.req.param("id"));
+  const body = (await c.req.json().catch(() => ({}))) as { name?: string; text?: string };
+  if (!body.name || typeof body.text !== "string") throw new HttpError(400, "name and text are required");
+  if (body.name.length > 120 || /[\\/\0]/.test(body.name)) throw new HttpError(400, "bad attachment name");
+  if (body.text.length > 400_000) throw new HttpError(400, "attachment too large (max 400000 chars)");
+  s.attachments[body.name] = body.text;
+  saveSession(s);
+  return c.json({ name: body.name, chars: body.text.length }, 201);
+});
+
+app.get("/api/sessions/:id/events", (c) => {
+  need(c.req.param("id"));
+  return c.json(readEvents(c.req.param("id")));
+});
+
+app.get("/api/sessions/:id/export", (c) => {
+  const id = c.req.param("id");
+  need(id);
+  const raw = readRawJsonl(id) ?? "";
+  return c.body(raw, 200, {
+    "Content-Type": "application/x-ndjson",
+    "Content-Disposition": `attachment; filename="${id}.jsonl"`,
+  });
+});
+
+// Serve the built UI when present (npm run build && npm start).
+const dist = resolve(ROOT, "dist");
+if (existsSync(dist)) {
+  app.get("*", (c) => {
+    const p = new URL(c.req.url).pathname;
+    const file = resolve(dist, "." + (p === "/" ? "/index.html" : p));
+    const target = file.startsWith(dist) && existsSync(file) && !file.endsWith(dist) ? file : resolve(dist, "index.html");
+    const type = target.endsWith(".js") ? "text/javascript" : target.endsWith(".css") ? "text/css" : target.endsWith(".html") ? "text/html" : "application/octet-stream";
+    return c.body(readFileSync(target), 200, { "Content-Type": type });
+  });
+}
