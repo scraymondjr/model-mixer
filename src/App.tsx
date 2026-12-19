@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "./api";
 import { Inspector } from "./Inspector";
 import type {
@@ -21,7 +21,9 @@ export function App() {
   const [pasteText, setPasteText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const booted = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollToEnd = () => requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end" }));
   const fileRef = useRef<HTMLInputElement>(null);
 
   const fail = (e: unknown) => setError((e as Error).message);
@@ -33,6 +35,7 @@ export function App() {
     setTotals(t);
     setHint(h);
     setSessions(await api.sessions());
+    scrollToEnd();
   }
 
   async function start(scenario?: string) {
@@ -47,21 +50,17 @@ export function App() {
     }
   }
 
-  useEffect(() => {
-    (async () => {
-      try {
-        setConfig(await api.config());
-        setScenarios(await api.scenarios());
-        const existing = await api.sessions();
-        if (existing[0]) await load(existing[0].id);
-        else await start();
-      } catch (e) {
-        fail(e);
-      }
-    })();
-  }, []);
-
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [session?.transcript.length]);
+  async function bootstrap() {
+    try {
+      setConfig(await api.config());
+      setScenarios(await api.scenarios());
+      const existing = await api.sessions();
+      if (existing[0]) await load(existing[0].id);
+      else await start();
+    } catch (e) {
+      fail(e);
+    }
+  }
 
   async function openSession(id: string) {
     try {
@@ -120,7 +119,7 @@ export function App() {
   const toggle = (n: string) => setSelected((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n]));
 
   return (
-    <div className="app">
+    <div className="app" ref={(el) => { if (el && !booted.current) { booted.current = true; void bootstrap(); } }}>
       <header>
         <h1>Multi-Model Scoped-Context Lab</h1>
         <span className="badge">Mode 0 · Full history</span>
