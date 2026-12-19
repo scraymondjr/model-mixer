@@ -9,6 +9,8 @@ One chat for you, while each model sees only the slice of context it needs. This
 | **2** | Blackboard (shared state) | The picked model sees only the relevant state keys plus the current turn, never the raw chat, and writes its updates back to the state. |
 | **3** | Rolling summary + active window | A cheap model keeps a ~500-token recap. The picked model sees the recap plus the last 1–2 turns. |
 
+**Mode 1-forced** is a benchmark variant of Mode 1: `main` only writes the scoped brief and the picked slot answers from it, so the trace measures the picked slot rather than `main` answering itself. Efficiency is scored on **dollar cost with cached-input pricing and all overhead calls**, relative to a well-cached Mode 0.
+
 ## Morning roadmap (about 3.5 h)
 
 | Milestone | Time | Outcome | Grok Bot | Claude Code | You |
@@ -41,8 +43,14 @@ If time runs short, M3 can be done by hand: paste the scenario turns yourself an
 | File | What it is |
 |---|---|
 | `SPEC.md` | Technical spec: stack, modes, schemas, Inspector, trace format, milestones |
-| `SCENARIOS.md` | Replay scripts A–C with exact turns and checkpoints, plus the 1–5 rubric |
+| `SCENARIOS.md` | Replay scripts A–D with exact turns and checkpoints, plus the 1–5 rubric (D = long-horizon + idle-gap + targeted spin-out) |
 | `CLAUDE_BRIEF.md` | Copy-paste kickoff prompt for Claude Code |
+
+## Scope notes
+
+- **Optional, V1.5 — UI-only Topic Map:** a side panel listing the distinct topics covered in a session, built out of band from the stored transcript. It is never added to any model's prompt, so it costs zero model context.
+- **Deferred / Phase 2 (out of scope for V1):** Attention Queue, Linked Triage Threads, and Cross-Chat Bus. These wait until single-session scoped spin-outs show they beat well-cached Mode 0.
+- Design stays harness-agnostic and model-agnostic: role slots (`main`, `specialist`, `cheap`) and portable primitives only.
 
 ## Constraints
 

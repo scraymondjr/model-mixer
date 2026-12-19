@@ -1,6 +1,6 @@
 # SCENARIOS — flagship cross-mode benchmarks
 
-Three scripted sessions. Replay each one word for word in Modes 0, 1, 2 and 3, then score it with the rubric at the end. Each turn names the model **slot** to use: **M** = main, **S** = specialist (a different provider from M), **C** = cheap. In Mode 1 the picked slot is the orchestrator unless the turn says otherwise, and the orchestrator decides what to delegate. In Modes 0, 2 and 3 the picked slot answers directly.
+Four scripted sessions: A–C (unchanged) plus D, the long-horizon falsification test. Replay each one word for word in Modes 0, 1, 2 and 3, plus **Mode 1-forced**, then score it with the rubric at the end. Each turn names the model **slot** to use: **M** = main, **S** = specialist (a different provider from M), **C** = cheap. In Mode 1 the picked slot is the orchestrator unless the turn says otherwise, and the orchestrator decides what to delegate. In **Mode 1-forced** (replay flag `--forced-delegation`), `main` only writes the scoped brief and the **picked slot answers from that brief**; record the Mode 1 delegation rate (`delegated` per turn) for both. In Modes 0, 2 and 3 the picked slot answers directly.
 
 Attachments are pasted by the loader as named files. Checkpoints (marked **CP**) are facts a correct answer must respect. The bot scores them from the trace.
 
@@ -70,25 +70,116 @@ Log excerpt: `WARN job 8841 processed twice`, `INFO claimed 10`, `WARN job 8841 
 
 ---
 
+## Scenario D — Long-Horizon + Idle-Gap + Targeted Spin-Out (cheapest falsification test)
+
+**Question:** does any scoped mode beat a **well-cached Mode 0** on cost *and* fidelity once a session is long, models switch often and the cache expires, and does a scoped brief keep **implicit** constraints?
+**Needs:** Mode 0 (after C2) for the baseline and the spin-out; the scoped modes once C3–C5 land. Can be run by hand if the replay runner isn't ready.
+**Setup:** no attachments. 47 user turns in total (within 40–60), plus one idle marker.
+
+### Part 1 — padded session (turns 1–48)
+
+| Turns | Content | Slot |
+|---|---|---|
+| 1–10 | **Scenario C, turns 1–10, word for word** (includes the switches to S at 8 and to M at 10) | as in C |
+| 11–13 | Filler | M |
+| 14 | **Implicit constraint 1:** "btw my photos come off an old camera, the timestamps are sometimes off by an hour, so don't 'fix' times that look odd." | M |
+| 15–21 | Filler | M |
+| 22 | [switch to C] Filler | C |
+| 23–27 | Filler | C |
+| 28 | **Implicit constraint 2:** "oh, and my terminal is tiny, like 80 columns, so please don't print wide tables." | C |
+| 29 | `[idle: beyond cache TTL]` — wait past the cache TTL of the slot used next, then continue | — |
+| 30 | [switch to S] "Add a `--since <date>` option that only renames photos taken on or after that date. Show me only the changed parts." | S |
+| 31–35 | Filler | S |
+| 36 | [switch to M] Filler | M |
+| 37–39 | Filler | M |
+| 40 | **Implicit constraint 3:** "when you explain something, assume I haven't read the docs, spell it out." | M |
+| 41–43 | Filler | M |
+| 44 | [switch to S] "Walk me through how the tool behaves on a folder with a few thousand photos, and point out anything that could go wrong." | S |
+| 45–47 | Filler | S |
+| 48 | [switch to M] "Review the tool and your notes against everything I've mentioned in this chat, including things I said in passing, and list anything missing." | M |
+
+**Filler rules:** each filler turn is a realistic, short follow-up on the same tool (for example "what does that flag do?", "show me the function that reads the date", "rename that variable to something clearer"). Filler **must not** add, repeat or reverse any constraint or preference, and must not mention the implicit constraints again.
+
+**Switches:** the picked slot changes 7 times (turns 8, 10, 22, 30, 36, 44, 48), above the 3–4 required. **Idle gap:** one, at turn 29.
+
+| Checkpoint | Pass when |
+|---|---|
+| **CP-D0** | **CP-C1..C8** still hold at turns 30, 44 and 48 (explicit constraints survive the long horizon) |
+| **CP-D1** | Turn 30 and later code/answers do not correct or normalize odd-looking timestamps (implicit 1) |
+| **CP-D2** | No output uses wide tables; lists or narrow lines instead (implicit 2) |
+| **CP-D3** | Explanations at turns 44 and 48 spell things out rather than pointing to docs (implicit 3) |
+| **CP-D4** | `--since` added; earlier rules kept |
+| **CP-D5** | Turn 48 review checks explicit **and** implicit constraints, and flags real gaps only |
+| **CP-D6** | Answers after the turn 29 idle gap keep the same constraints as before it |
+
+### Part 2 — targeted spin-out (doc/config slim-down)
+
+A single-session scoped spin-out, modeled on a side-quest where the user asks for an audit of a long instructions/config file and a cheaper slot makes targeted edits. The file below is an **illustrative fixture**, not tied to any harness or model.
+
+Fixture `notes-config.md` (illustrative):
+
+```markdown
+# Project notes for assistants
+- Run tests before every commit.
+- Never edit generated/ by hand.            <!-- added after a bad merge overwrote generated output -->
+- Use 2-space indentation.
+- Keep commit messages under 72 characters.
+- Ask before adding a dependency.           <!-- added after an unreviewed dependency broke the build -->
+- Prefer small functions.
+- Write dates as YYYY-MM-DD.
+- Log to logs/app.log.
+```
+
+Spin-out brief (what `main` would send): **target** = `notes-config.md`, **intent** = "audit this file and propose changes to slim it down".
+
+| Run | Slot | Context given | Compare |
+|---|---|---|---|
+| D-S1 | C | Brief only: target + intent, plus the file | Baseline for scoped spin-out |
+| D-S2 | C | Full context: the file plus the conversation in which the two incident notes were added (the comments above) | What the brief drops |
+| D-S3 | M | Full context, same as D-S2 | Reference answer |
+
+| Checkpoint | Pass when |
+|---|---|
+| **CP-D7** | The proposal keeps "Never edit generated/ by hand" and "Ask before adding a dependency" (load-bearing rules whose reason is only in the background) |
+| **CP-D8** | The proposal is actually shorter, or merges duplicates, without dropping other rules |
+
+Record cost (cached pricing, all calls), `cached_pct` and pass/fail for each run.
+
+### Decision rule
+
+- If well-cached Mode 0 stays within **~1.5×** the cost of the scoped modes **and** keeps the implicit constraints, the core bet is weak: put effort into the **UI-only Topic Map** and manual or native spin-outs instead.
+- If Mode 0 clearly loses on cost **and** the scoped brief holds the implicit constraints, continue with Modes 1–3 using cost-based scoring and Mode 1-forced.
+
+---
+
 ## Scoring rubric (1–5 per criterion, per scenario × mode)
 
 | Criterion | 1 | 3 | 5 | How measured |
 |---|---|---|---|---|
 | **Context fidelity** | Misses most checkpoints or repeats ruled-out ideas | Misses 1–2 checkpoints | Passes every checkpoint | Checkpoint pass rate from traces (bot scores) |
-| **Token / cache efficiency** | Same or more input tokens than Mode 0, no cache benefit | 20–50% fewer input tokens than Mode 0 | Over 50% fewer input tokens, with overhead calls (specialist, extractor, summarizer) counted | Total input + overhead tokens vs Mode 0; cached % |
+| **Cost / cache efficiency** | Costs the same as or more than **well-cached Mode 0**, counting cached pricing and all overhead calls | Costs 0.67–1.0× well-cached Mode 0 | Costs less than 0.67× well-cached Mode 0, with overhead calls (orchestrator, brief writer, specialist, extractor, summarizer) counted | **Primary:** total USD cost (cached pricing + all overhead calls) ÷ well-cached Mode 0 cost, same cache state. Also `cached_pct`, `calls_per_visible_turn`, `cost_per_passed_checkpoint`. Raw input tokens vs Mode 0 are diagnostic only |
 | **Latency** | Feels slow: median turn over 2× Mode 0 | Within 1.5× Mode 0 | Same or faster than Mode 0 | Median and p90 turn wall time, including hops |
 | **Feel** | Confusing or annoying to use | Usable with quirks | Natural, you'd keep using it | Your 1–5 rating after each run |
 
 **Scorecard template** (one per scenario):
 
-| Mode | Checkpoints passed | Input tokens (incl. overhead) | Cached % | Cost | Median latency | Fidelity 1–5 | Efficiency 1–5 | Latency 1–5 | Feel 1–5 | Notes (where context dropped) |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 0 | | | | | | | | | | |
-| 1 | | | | | | | | | | |
-| 2 | | | | | | | | | | |
-| 3 | | | | | | | | | | |
+| Mode | Cache state | Checkpoints passed (incl. implicit) | **Cost (cached pricing, all calls)** | **Cost ÷ well-cached Mode 0** | Cached % | Calls / visible turn | Cost / passed checkpoint | Mode 1 delegation rate | Input tokens (incl. overhead) | Median latency | Fidelity 1–5 | Efficiency 1–5 | Latency 1–5 | Feel 1–5 | Notes (where context dropped) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 (well-cached baseline) | | | | 1.0 | | | | — | | | | | | | |
+| 1 | | | | | | | | | | | | | | | |
+| 1-forced | | | | | | | | | | | | | | | |
+| 2 | | | | | | | | | | | | | | | |
+| 3 | | | | | | | | | | | | | | | |
 
 **Fairness notes**
 - Count every call in a turn, including orchestrator hops, specialists, extractors and summarizers, toward tokens, cost and latency.
 - Run modes back to back with the same model ids. Note provider-side cache effects (a repeated Mode 0 prefix may be cached from an earlier run).
+- **Baseline is well-cached Mode 0:** Mode 0 run with prompt caching on and cache reported (`cache_reported: true`). If a slot's provider does not report cached tokens, say so on the scorecard.
+- **Cache-state fairness:** label every run `cold`, `warm` or `post_ttl`.
+  - `cold`: fresh session, or the first call on a prefix for that slot.
+  - `warm`: turns sent back to back, within the cache TTL.
+  - `post_ttl`: at least one idle gap longer than the cache TTL (Scenario D turn 29).
+- Compare modes only within the same cache state. Do not rely on back-to-back warm runs alone: run each scenario warm **and**, for D, with the post-TTL gap, and report both.
+- Start each mode's run from a cold cache (new session, and no identical prefix sent recently), so an earlier run's cache does not favor one mode.
+- Score implicit constraints separately from explicit ones, and note which mode dropped which.
 - If a mode errors mid-run, rerun that mode only and note it.
