@@ -15,7 +15,10 @@ export const api = {
   config: () => fetch("/api/config").then(j<ConfigResponse>),
   scenarios: () => fetch("/api/scenarios").then(j<Scenario[]>),
   sessions: () => fetch("/api/sessions").then(j<SessionListItem[]>),
-  createSession: (scenario?: string) => post("/api/sessions", { mode: 0, scenario }).then(j<Session>),
+  createSession: (mode: 0 | 1, forced_delegation: boolean, scenario?: string) =>
+    post("/api/sessions", { mode, forced_delegation, scenario }).then(j<Session>),
+  setMode: (id: string, mode: 0 | 1, forced_delegation: boolean) =>
+    post(`/api/sessions/${id}/mode`, { mode, forced_delegation }).then(j<Session>),
   session: (id: string) => fetch(`/api/sessions/${id}`).then(j<Session>),
   summary: (id: string) => fetch(`/api/sessions/${id}/summary`).then(j<SessionTotals>),
   hint: (id: string) => fetch(`/api/sessions/${id}/hint`).then(j<ScenarioHint>),

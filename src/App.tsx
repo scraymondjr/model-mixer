@@ -5,6 +5,20 @@ import type {
   ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent,
 } from "../shared/types";
 
+type ModeChoice = "0" | "1" | "1f";
+const MODE_LABEL: Record<ModeChoice, string> = {
+  "0": "Mode 0 · Full history",
+  "1": "Mode 1 · Orchestrator",
+  "1f": "Mode 1 · Forced delegation",
+};
+const choiceOf = (mode: number, forced?: boolean): ModeChoice | null =>
+  mode === 0 ? "0" : mode === 1 ? (forced ? "1f" : "1") : null;
+const modeArgs = (c: ModeChoice) => [c === "0" ? 0 : 1, c === "1f"] as const;
+const modeLabel = (mode: number, forced?: boolean) => {
+  const c = choiceOf(mode, forced);
+  return c ? MODE_LABEL[c] : `Mode ${mode}`;
+};
+
 export function App() {
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -14,6 +28,7 @@ export function App() {
   const [totals, setTotals] = useState<SessionTotals | null>(null);
   const [hint, setHint] = useState<ScenarioHint | null>(null);
   const [slot, setSlot] = useState<SlotName>("main");
+  const [modeChoice, setModeChoice] = useState<ModeChoice>("0");
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [pasting, setPasting] = useState(false);
@@ -41,7 +56,7 @@ export function App() {
   async function start(scenario?: string) {
     try {
       setError(null);
-      const s = await api.createSession(scenario);
+      const s = await api.createSession(...modeArgs(modeChoice), scenario);
       setText("");
       setSelected([]);
       await load(s.id);
@@ -57,6 +72,17 @@ export function App() {
       const existing = await api.sessions();
       if (existing[0]) await load(existing[0].id);
       else await start();
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function applyModeToSession() {
+    if (!session) return;
+    try {
+      setError(null);
+      await api.setMode(session.id, ...modeArgs(modeChoice));
+      await load(session.id);
     } catch (e) {
       fail(e);
     }
@@ -122,13 +148,29 @@ export function App() {
     <div className="app" ref={(el) => { if (el && !booted.current) { booted.current = true; void bootstrap(); } }}>
       <header>
         <h1>Multi-Model Scoped-Context Lab</h1>
-        <span className="badge">Mode 0 · Full history</span>
+        <span className="badge">{session ? modeLabel(session.mode, session.forced_delegation) : "no session"}</span>
+        <label title="Mode used by New session and scenario starts">
+          Mode{" "}
+          <select value={modeChoice} onChange={(e) => setModeChoice(e.target.value as ModeChoice)}>
+            {(Object.keys(MODE_LABEL) as ModeChoice[]).map((m) => (
+              <option key={m} value={m}>{MODE_LABEL[m]}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="small secondary"
+          disabled={!session || choiceOf(session.mode, session.forced_delegation) === modeChoice}
+          title="Switch the current session to the selected mode (logged as mode_switch)"
+          onClick={() => void applyModeToSession()}
+        >
+          Switch this session
+        </button>
         <label>
           Session{" "}
           <select value={session?.id ?? ""} onChange={(e) => void openSession(e.target.value)}>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.id}{s.scenario ? ` [${s.scenario}]` : ""} · {s.turns} msgs
+                {s.id}{s.scenario ? ` [${s.scenario}]` : ""} · {modeLabel(s.mode, s.forced_delegation)} · {s.turns} msgs
               </option>
             ))}
           </select>
@@ -217,7 +259,14 @@ export function App() {
               void send();
             }}
           >
-            <select value={slot} onChange={(e) => setSlot(e.target.value as SlotName)} title="Model for this turn">
+            <select value={slot} onChange={(e) => setSlot(e.target.value as SlotName)} title={
+                session?.mode === 1 && !session.forced_delegation
+                  ? "Mode 1: main orchestrates every turn and may delegate; this pick is not used"
+                  : session?.forced_delegation
+                    ? "Scripted slot: answers this turn from main's brief only"
+                    : "Model for this turn"
+              }
+            >
               {config &&
                 (Object.keys(config.slots) as SlotName[]).map((n) => (
                   <option key={n} value={n}>

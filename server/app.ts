@@ -33,13 +33,22 @@ app.get("/api/config", (c) => {
 
 app.get("/api/sessions", (c) => c.json(listSessions()));
 
+/** Parse { mode, forced_delegation } for session creation / mode switch (modes 0 and 1 in C3). */
+function parseMode(body: { mode?: unknown; forced_delegation?: unknown }, fallback: number): { mode: Mode; forced: boolean } {
+  const mode = body.mode ?? fallback;
+  if (mode !== 0 && mode !== 1) throw new HttpError(400, "mode must be 0 or 1 (modes 2-3 arrive in C4-C5)");
+  if (body.forced_delegation !== undefined && typeof body.forced_delegation !== "boolean")
+    throw new HttpError(400, "forced_delegation must be a boolean");
+  if (body.forced_delegation === true && mode !== 1) throw new HttpError(400, "forced_delegation requires mode 1");
+  return { mode, forced: body.forced_delegation === true };
+}
+
 app.post("/api/sessions", async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { mode?: number; scenario?: Session["scenario"] };
-  const mode = (body.mode ?? loadConfig().defaults.mode) as Mode;
-  if (mode !== 0) throw new HttpError(400, "only mode 0 is available until C3-C5");
+  const body = (await c.req.json().catch(() => ({}))) as { mode?: unknown; forced_delegation?: unknown; scenario?: Session["scenario"] };
+  const { mode, forced } = parseMode(body, loadConfig().defaults.mode);
   if (body.scenario && !getScenario(body.scenario)) throw new HttpError(400, "bad scenario");
   const sc = body.scenario ? getScenario(body.scenario) : undefined;
-  return c.json(createSession(mode, sc?.id, sc?.attachments), 201);
+  return c.json(createSession(mode, sc?.id, sc?.attachments, forced), 201);
 });
 
 app.get("/api/scenarios", (c) => c.json(scenarioIds.map((id) => SCENARIOS[id])));
@@ -69,12 +78,23 @@ app.post("/api/sessions/:id/turns", async (c) => {
 
 app.post("/api/sessions/:id/mode", async (c) => {
   const s = need(c.req.param("id"));
-  const body = (await c.req.json().catch(() => ({}))) as { mode?: number };
-  if (body.mode !== 0) throw new HttpError(400, "only mode 0 is available until C3-C5");
+  const body = (await c.req.json().catch(() => ({}))) as { mode?: unknown; forced_delegation?: unknown };
+  if (body.mode === undefined) throw new HttpError(400, "mode is required");
+  const { mode, forced } = parseMode(body, s.mode);
   const from = s.mode;
-  s.mode = body.mode as Mode;
+  const forcedFrom = Boolean(s.forced_delegation);
+  s.mode = mode;
+  s.forced_delegation = forced;
   saveSession(s);
-  logEvent({ session: s.id, event: "mode_switch", turn: s.transcript.length, from, to: s.mode });
+  logEvent({
+    session: s.id,
+    event: "mode_switch",
+    turn: s.transcript.length,
+    from,
+    to: s.mode,
+    forced_from: forcedFrom,
+    forced_to: forced,
+  });
   return c.json(s);
 });
 

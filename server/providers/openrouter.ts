@@ -1,4 +1,4 @@
-import type { ChatRequest, ChatResult, ToolCall } from "../../shared/types.js";
+import type { ChatMessage, ChatRequest, ChatResult, ToolCall } from "../../shared/types.js";
 import type { Prices, Provider } from "./types.js";
 
 const URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -28,6 +28,28 @@ export function redact(s: string): string {
   return out.replace(/sk-[A-Za-z0-9_-]{16,}/g, "[redacted]");
 }
 
+/**
+ * OpenAI-compatible message serialization: assistant messages carry `tool_calls` (content null when
+ * empty), tool results carry `tool_call_id`; no undefined/empty extras on other messages.
+ */
+export function toWireMessages(messages: ChatMessage[]): Record<string, unknown>[] {
+  return messages.map((m) => {
+    if (m.role === "assistant" && m.tool_calls?.length) {
+      return {
+        role: "assistant",
+        content: m.content ? m.content : null,
+        tool_calls: m.tool_calls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.function.name, arguments: tc.function.arguments || "{}" },
+        })),
+      };
+    }
+    if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id ?? "", content: m.content };
+    return { role: m.role, content: m.content };
+  });
+}
+
 export function createOpenRouterProvider(getPrices: (model: string) => Prices | undefined): Provider {
   return {
     name: "openrouter",
@@ -39,7 +61,7 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
       // Logged body: contains no keys or auth headers (those live only in the header below).
       const body: Record<string, unknown> = {
         model: req.model,
-        messages: req.messages,
+        messages: toWireMessages(req.messages),
         usage: { include: true },
         stream,
       };
@@ -120,7 +142,12 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
         rawResponse = j;
         text = j.choices?.[0]?.message?.content ?? "";
         usage = j.usage;
-        for (const [i, tc] of (j.choices?.[0]?.message?.tool_calls ?? []).entries()) toolAcc.set(i, tc);
+        for (const [i, tc] of (j.choices?.[0]?.message?.tool_calls ?? []).entries())
+          toolAcc.set(i, {
+            id: String(tc.id ?? `call_${i}`),
+            type: "function",
+            function: { name: String(tc.function?.name ?? ""), arguments: String(tc.function?.arguments ?? "") },
+          });
       }
       const latency = Math.round(performance.now() - start);
 
@@ -136,7 +163,9 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
 
       const result: ChatResult = {
         text,
-        tool_calls: [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v),
+        tool_calls: [...toolAcc.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([i, v]) => (v.id ? v : { ...v, id: `call_${i}` })),
         usage: {
           input_tokens: input,
           cached_input_tokens: cached,

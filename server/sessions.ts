@@ -10,10 +10,23 @@ export const validId = (id: string) => ID_RE.test(id);
 const jsonlPath = (id: string) => resolve(sessionsDir(), `${id}.jsonl`);
 const statePath = (id: string) => resolve(sessionsDir(), `${id}.state.json`);
 
-export function createSession(mode: Mode, scenario?: Session["scenario"], attachments: Record<string, string> = {}): Session {
+export function createSession(
+  mode: Mode,
+  scenario?: Session["scenario"],
+  attachments: Record<string, string> = {},
+  forcedDelegation = false,
+): Session {
   mkdirSync(sessionsDir(), { recursive: true });
   const id = `s_${new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}_${randomBytes(2).toString("hex")}`;
-  const s: Session = { id, created: new Date().toISOString(), mode, scenario, transcript: [], attachments: { ...attachments } };
+  const s: Session = {
+    id,
+    created: new Date().toISOString(),
+    mode,
+    forced_delegation: mode === 1 && forcedDelegation,
+    scenario,
+    transcript: [],
+    attachments: { ...attachments },
+  };
   saveSession(s);
   writeFileSync(jsonlPath(id), "");
   return s;
@@ -33,7 +46,14 @@ export function listSessions(): SessionListItem[] {
   return readdirSync(sessionsDir())
     .filter((f) => f.endsWith(".state.json"))
     .map((f) => JSON.parse(readFileSync(resolve(sessionsDir(), f), "utf8")) as Session)
-    .map((s) => ({ id: s.id, created: s.created, mode: s.mode, turns: s.transcript.length, scenario: s.scenario }))
+    .map((s) => ({
+      id: s.id,
+      created: s.created,
+      mode: s.mode,
+      forced_delegation: Boolean(s.forced_delegation),
+      turns: s.transcript.length,
+      scenario: s.scenario,
+    }))
     .sort((a, b) => b.created.localeCompare(a.created));
 }
 

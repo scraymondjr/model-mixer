@@ -1,25 +1,11 @@
 // Turn execution. All mode/provider/trace logic lives here (headless), never in the UI.
-import { effectiveModel, loadConfig, providerAvailable } from "./config.js";
-import { getProvider } from "./providers/index.js";
-import { redact } from "./providers/openrouter.js";
+import { SLOT_NAMES, effectiveModel, loadConfig, providerAvailable } from "./config.js";
+import { BASE_SYSTEM, HttpError, callModel, newStats, round, withAttachments } from "./common.js";
+import { runMode1Turn } from "./mode1.js";
 import { logEvent, saveSession } from "./sessions.js";
-import type {
-  ChatMessage,
-  Session,
-  SlotName,
-  TurnRequest,
-  TurnResponse,
-  TurnSummaryEvent,
-} from "../shared/types.js";
+import type { ChatMessage, Session, SlotName, TurnRequest, TurnResponse, TurnSummaryEvent } from "../shared/types.js";
 
-const BASE_SYSTEM =
-  "You are a helpful assistant in a multi-model testbench. Answer the user's current message clearly and concisely.";
-
-export class HttpError extends Error {
-  constructor(public status: 400 | 404 | 409 | 502, message: string) {
-    super(message);
-  }
-}
+export { HttpError };
 
 /** Mode 0: system + every prior turn (+ attachments) + the current turn. */
 function buildMode0Messages(s: Session, text: string, attachments: string[]): ChatMessage[] {
@@ -31,12 +17,6 @@ function buildMode0Messages(s: Session, text: string, attachments: string[]): Ch
   return msgs;
 }
 
-function withAttachments(s: Session, text: string, names?: string[]): string {
-  if (!names?.length) return text;
-  const blocks = names.map((n) => `\n\n[attachment: ${n}]\n${s.attachments[n] ?? ""}`);
-  return text + blocks.join("");
-}
-
 export async function runTurn(
   s: Session,
   req: TurnRequest,
@@ -44,15 +24,17 @@ export async function runTurn(
 ): Promise<TurnResponse> {
   const text = (req.text ?? "").trim();
   if (!text) throw new HttpError(400, "text is required");
-  if (s.mode !== 0) throw new HttpError(400, `mode ${s.mode} is not implemented yet (C1 supports mode 0)`);
+  if (s.mode !== 0 && s.mode !== 1) throw new HttpError(400, `mode ${s.mode} is not implemented yet (C3 supports modes 0 and 1)`);
   const slotName: SlotName = req.slot ?? "main";
+  if (!SLOT_NAMES.includes(slotName)) throw new HttpError(400, `unknown slot: ${slotName}`);
   const cfg = loadConfig();
   const slot = cfg.slots[slotName];
-  if (!slot) throw new HttpError(400, `unknown slot: ${slotName}`);
   const attachments = req.attachments ?? [];
   for (const a of attachments) if (!(a in s.attachments)) throw new HttpError(400, `unknown attachment: ${a}`);
   if (!providerAvailable(slot.provider))
     throw new HttpError(409, `provider "${slot.provider}" is not configured (set its key in .env)`);
+
+  if (s.mode === 1) return runMode1Turn(s, { text, slot: slotName, attachments }, onToken);
 
   const turn = s.transcript.filter((t) => t.role === "user").length + 1; // visible turn number
   const model = effectiveModel(slot);
@@ -61,41 +43,17 @@ export async function runTurn(
     logEvent({ session: s.id, event: "mode_switch", turn, from: s.mode, to: s.mode, model_from: prevModel, model_to: model });
   logEvent({ session: s.id, event: "user_turn", turn, text, attachments });
 
+  const stats = newStats();
   const messages = buildMode0Messages(s, text, attachments);
-  let result;
-  try {
-    result = await getProvider(slot.provider).chat({ model, messages }, onToken);
-  } catch (e) {
-    const message = redact((e as Error).message);
-    logEvent({ session: s.id, event: "error", turn, message });
-    throw new HttpError(502, message);
-  }
-
+  const result = await callModel(s, turn, stats, { role: "responder", slot: slotName, messages, onToken });
   const u = result.usage;
-  const cachedPct = u.input_tokens > 0 ? u.cached_input_tokens / u.input_tokens : 0;
-  logEvent({
-    session: s.id,
-    event: "call",
-    turn,
-    mode: s.mode,
-    role: "responder",
-    slot: slotName,
-    provider: slot.provider,
-    model,
-    request_messages: messages,
-    response_text: result.text,
-    tool_calls: result.tool_calls,
-    usage: u,
-    cached_pct: round(cachedPct),
-    latency_ms: result.latency_ms,
-    ttft_ms: result.ttft_ms,
-  });
 
   s.transcript.push({ index: s.transcript.length + 1, role: "user", text, attachments: attachments.length ? attachments : undefined });
   const reply = { index: s.transcript.length + 1, role: "assistant" as const, model, slot: slotName, text: result.text };
   s.transcript.push(reply);
   saveSession(s);
 
+  const cachedPct = u.input_tokens > 0 ? u.cached_input_tokens / u.input_tokens : 0;
   const summary: Omit<TurnSummaryEvent, "ts"> = {
     session: s.id,
     event: "turn_summary",
@@ -112,5 +70,3 @@ export async function runTurn(
   logEvent(summary);
   return { turn, reply, summary: { ts: new Date().toISOString(), ...summary } };
 }
-
-const round = (n: number) => Math.round(n * 1000) / 1000;
