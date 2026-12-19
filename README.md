@@ -1,0 +1,51 @@
+# Multi-Model Scoped-Context Lab
+
+One chat for you, while each model sees only the slice of context it needs. This morning's project builds a small local testbench that runs the same scripted conversations through four context modes, and logs exactly what every model saw, how many tokens it used, how long it took and what it cost.
+
+| Mode | Name | What the model sees each turn |
+|---|---|---|
+| **0** | Full history (control) | The whole transcript, whatever model is picked. This is the baseline for tokens, cache and cost. |
+| **1** | Orchestrator + scoped brief | The main model keeps the full chat and a warm cache. It delegates through `ask_model(model, brief, files?)`, and the specialist sees only the brief and the files it was given. |
+| **2** | Blackboard (shared state) | The picked model sees only the relevant state keys plus the current turn, never the raw chat, and writes its updates back to the state. |
+| **3** | Rolling summary + active window | A cheap model keeps a ~500-token recap. The picked model sees the recap plus the last 1–2 turns. |
+
+## Morning roadmap (about 3.5 h)
+
+| Milestone | Time | Outcome | Grok Bot | Claude Code | You |
+|---|---|---|---|---|---|
+| **M0 Setup** | 15 min | Project folder, keys, model slots, mode plan agreed | Walk you through the spec, confirm model slots and which API key is used, answer questions | — | Pick 3 models (main, specialist, cheap), put the key in `.env` |
+| **M1 Skeleton + Mode 0 + Inspector** | 50 min | Local web app, mode toggle, model picker, Mode 0, mock provider, per-call Inspector, JSONL trace | Review the M1 demo against SPEC acceptance checks | Build milestones C1–C2 | Try Mode 0 with one scenario turn |
+| **M2 Scoped modes 1–3** | 60 min | `ask_model` delegation, blackboard with updater, rolling summary | Supply the prompts and schemas, check traces for context leaks | Build C3–C5 | Spot-check what each mode sent |
+| **M3 Replay runner + scenarios** | 40 min | `npm run replay` drives SCENARIOS A–C through all 4 modes; scoreboard page | Write the checkpoint-scoring pass over the exported traces | Build C6 | Launch the replays |
+| **M4 Score + decide** | 30 min | Filled scorecard, findings, next-experiment pick | Score fidelity at each checkpoint, build the comparison charts | Fix blockers only | Rate "Feel", choose the winner or a follow-up |
+
+If time runs short, M3 can be done by hand: paste the scenario turns yourself and export the trace.
+
+## Division of labor
+
+- **Grok Bot (new project bot):** research, spec clarifications, prompts and schemas, eval design, trace inspection, scoring and charts, coordination.
+- **Claude Code:** building only, following `CLAUDE_BRIEF.md` milestone by milestone. It doesn't do research or scoring.
+- **You:** decisions (models, budget), trying the app, the Feel rating, and the final call.
+
+## Success criteria
+
+1. The app runs locally with one command (`npm run dev`), with no Docker and no hosting.
+2. All 4 modes work with the mode toggle, and the Inspector shows the **exact prompt** each call received.
+3. Scenarios **A and B** ran through all 4 modes, live or replayed (C if time allows).
+4. Every call logs input, cached and output tokens, latency and cost to JSONL.
+5. Each mode has checkpoint fidelity scores, token totals relative to Mode 0, latency and a Feel rating.
+6. You can say which mode is worth pursuing, and where each one dropped context.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `SPEC.md` | Technical spec: stack, modes, schemas, Inspector, trace format, milestones |
+| `SCENARIOS.md` | Replay scripts A–C with exact turns and checkpoints, plus the 1–5 rubric |
+| `CLAUDE_BRIEF.md` | Copy-paste kickoff prompt for Claude Code |
+
+## Constraints
+
+- Runs locally on the MacBook Air: light on RAM and disk, keys stay in a git-ignored `.env`.
+- Free tiers first. A mock provider lets you build and test with zero API spend.
+- Everything stays local in this folder. No repo, push or deploy unless you decide otherwise.
