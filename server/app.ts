@@ -6,8 +6,11 @@ import { createSession, listSessions, loadSession, logEvent, readEvents, readRaw
 import { HttpError, runTurn } from "./turns.js";
 import { computeTotals } from "./totals.js";
 import { optionsFromRequest, readReplaySummaries, readReplaySummary, runReplay } from "./replay.js";
+import { askArtifacts } from "./artifacts.js";
+import { ingestMonitorEvent } from "./triage.js";
+import { readM5Summary } from "./eval-m5.js";
 import { SCENARIOS, getScenario, nextHint, scenarioIds } from "./scenarios.js";
-import type { ConfigResponse, Mode, ReplayRunRequest, ReplaysResponse, Session, TurnRequest } from "../shared/types.js";
+import type { ArtifactsResponse, ConfigResponse, Mode, MonitorEventRequest, MonitorEventsResponse, ReplayRunRequest, ReplaysResponse, Session, TurnRequest } from "../shared/types.js";
 
 export const app = new Hono();
 
@@ -156,6 +159,33 @@ app.get("/api/sessions/:id/events", (c) => {
   return c.json(readEvents(c.req.param("id")));
 });
 
+// ---- M5: artifact registry + monitor triage gate ----
+app.get("/api/sessions/:id/artifacts", (c) =>
+  c.json({ artifacts: need(c.req.param("id")).artifacts ?? [] } satisfies ArtifactsResponse),
+);
+
+app.post("/api/sessions/:id/ask-artifacts", async (c) => {
+  need(c.req.param("id"));
+  const body = (await c.req.json().catch(() => null)) as { question?: unknown } | null;
+  if (!body || typeof body.question !== "string" || !body.question.trim()) throw new HttpError(400, "question (string) is required");
+  const question = body.question;
+  return serialized(c.req.param("id"), async () => c.json(await askArtifacts(need(c.req.param("id")), question)));
+});
+
+app.post("/api/sessions/:id/events", async (c) => {
+  need(c.req.param("id"));
+  const body = (await c.req.json().catch(() => null)) as MonitorEventRequest | null;
+  if (!body || typeof body !== "object") throw new HttpError(400, "invalid JSON body");
+  return serialized(c.req.param("id"), async () => c.json(await ingestMonitorEvent(need(c.req.param("id")), body)));
+});
+
+// NOTE: GET /api/sessions/:id/events (above) is the raw trace and keeps returning a plain array, so the monitor
+// audit log lives next to it at /monitor-events.
+app.get("/api/sessions/:id/monitor-events", (c) => {
+  const s = need(c.req.param("id"));
+  return c.json({ events: s.monitor_events ?? [], notes: s.monitor_notes ?? [] } satisfies MonitorEventsResponse);
+});
+
 app.get("/api/sessions/:id/export", (c) => {
   const id = c.req.param("id");
   need(id);
@@ -175,6 +205,13 @@ app.post("/api/replays/run", async (c) => {
   if (body === null || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "invalid JSON body");
   await runReplay(optionsFromRequest(body));
   return c.json({ scenarios: readReplaySummaries() } satisfies ReplaysResponse);
+});
+
+// Scenario E (M5 benchmark, npm run eval:m5). Registered before /:scenario.
+app.get("/api/replays/m5", (c) => {
+  const m5 = readM5Summary();
+  if (!m5) throw new HttpError(404, "no Scenario E run yet (npm run eval:m5)");
+  return c.json(m5);
 });
 
 app.get("/api/replays/:scenario", (c) => {

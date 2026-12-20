@@ -1,6 +1,7 @@
 import type { ChatRequest, ChatResult, ChatMessage, ToolCall } from "../../shared/types.js";
 import type { Provider } from "./types.js";
 import { mockExtract, mockSummarize } from "./mock-state.js";
+import { ARTIFACT_QA_MARK, TRIAGE_MARK, mockArtifactAnswer, mockHistoryLookup, mockTriage } from "./mock-m5.js";
 
 /** Markers from the SPEC prompts (Mode 2 extractor, Mode 3 summarizer). */
 const EXTRACTOR_MARK = "return ONLY the changes as a JSON patch";
@@ -165,17 +166,24 @@ export function createMockProvider(): Provider {
       let toolCalls: ToolCall[] = [];
       const orch = req.tools?.some((t) => t.function.name === "ask_model") ? mockOrchestrate(req) : null;
       const needCtx = mockNeedContext(req);
+      const lookup = req.tools?.length ? null : mockHistoryLookup(req.messages);
       const sys = req.messages[0]?.role === "system" ? req.messages[0].content : "";
       const lastContent = req.messages[req.messages.length - 1]?.content ?? "";
       if (!req.tools?.length && sys.includes(EXTRACTOR_MARK)) {
         text = mockExtract(lastContent);
       } else if (!req.tools?.length && sys.includes(SUMMARIZER_MARK)) {
         text = mockSummarize(sys, lastContent);
+      } else if (!req.tools?.length && sys.includes(ARTIFACT_QA_MARK)) {
+        text = mockArtifactAnswer(lastContent);
+      } else if (!req.tools?.length && sys.includes(TRIAGE_MARK)) {
+        text = mockTriage(lastContent);
       } else if (orch) {
         text = orch.text;
         toolCalls = orch.tool_calls;
       } else if (needCtx) {
         text = needCtx;
+      } else if (lookup) {
+        text = lookup;
       } else {
         const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
         const snippet = (lastUser?.content ?? "").replace(/\s+/g, " ").slice(0, 80);

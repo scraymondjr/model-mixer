@@ -1,9 +1,10 @@
 // Turn execution. All mode/provider/trace logic lives here (headless), never in the UI.
 import { SLOT_NAMES, effectiveModel, loadConfig, providerAvailable } from "./config.js";
-import { BASE_SYSTEM, HttpError, cacheStateFor, callModel, newStats, round, withAttachments } from "./common.js";
+import { BASE_SYSTEM, HttpError, cacheStateFor, callModel, newStats, nextTurnNumber, round, withAttachments } from "./common.js";
 import { runMode1Turn } from "./mode1.js";
 import { runMode2Turn } from "./mode2.js";
 import { runMode3Turn } from "./mode3.js";
+import { recordArtifacts } from "./artifacts.js";
 import { autoName, logEvent, saveSession, setSessionName } from "./sessions.js";
 import type { ChatMessage, Session, SlotName, TurnRequest, TurnResponse, TurnSummaryEvent } from "../shared/types.js";
 
@@ -38,12 +39,28 @@ export async function runTurn(
 
   if (!s.name) setSessionName(s, autoName(text), "auto");
 
+  // M5 artifact registry, captured centrally so every mode behaves the same (deterministic, no LLM call):
+  // user text + attachments before the turn runs (so the responder can already be bound to them), the reply after.
+  const turnNo = nextTurnNumber(s);
+  recordArtifacts(s, text, turnNo, "user");
+  for (const a of attachments) recordArtifacts(s, s.attachments[a] ?? "", turnNo, "attachment");
+  const res = await runModeTurn(s, { text, slot: slotName, attachments }, onToken);
+  recordArtifacts(s, res.reply.text, res.turn, "assistant");
+  saveSession(s);
+  return res;
+}
+
+async function runModeTurn(
+  s: Session,
+  { text, slot: slotName, attachments }: { text: string; slot: SlotName; attachments: string[] },
+  onToken?: (t: string) => void,
+): Promise<TurnResponse> {
   if (s.mode === 1) return runMode1Turn(s, { text, slot: slotName, attachments }, onToken);
   if (s.mode === 2) return runMode2Turn(s, { text, slot: slotName, attachments }, onToken);
   if (s.mode === 3) return runMode3Turn(s, { text, slot: slotName, attachments }, onToken);
 
+  const model = effectiveModel(loadConfig().slots[slotName]);
   const turn = s.transcript.filter((t) => t.role === "user").length + 1; // visible turn number
-  const model = effectiveModel(slot);
   const prevModel = [...s.transcript].reverse().find((t) => t.role === "assistant")?.model;
   if (prevModel && prevModel !== model)
     logEvent({ session: s.id, event: "mode_switch", turn, from: s.mode, to: s.mode, model_from: prevModel, model_to: model });

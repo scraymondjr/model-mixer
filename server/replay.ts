@@ -31,8 +31,8 @@ export interface ReplayOptions {
   log?: (line: string) => void;
 }
 
-const PROVIDER_HELP = "mock, openrouter, claude-cli, opencode-go or mixed";
-const validProvider = (p: unknown) => p === "mixed" || isProviderName(p);
+export const PROVIDER_HELP = "mock, openrouter, claude-cli, opencode-go or mixed";
+export const validProvider = (p: unknown) => p === "mixed" || isProviderName(p);
 const MODE_ORDER: ReplayMode[] = ["0", "1", "1-forced", "2", "3"];
 export const CACHE_STATES: CacheState[] = ["cold", "warm", "post_ttl"];
 
@@ -348,7 +348,7 @@ async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[
   return readReplaySummaries(dir).filter((s) => ids.includes(s.scenario));
 }
 
-function slotOverrides(slots: ReplayOptions["slots"]) {
+export function slotOverrides(slots: ReplayOptions["slots"]) {
   if (!slots || Object.keys(slots).length === 0) return undefined;
   try {
     return parseSlotSpecs(slots);

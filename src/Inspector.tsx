@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { CallEvent, Session, SessionTotals, TraceEvent, TurnSummaryEvent } from "../shared/types";
 import { api } from "./api";
+import { ArtifactsPanel, MonitorsPanel, artifactCount, monitorCount } from "./M5Panels";
 import { StatePanel, SummaryPanel, stateCount, summaryCount } from "./StatePanels";
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
@@ -30,7 +31,7 @@ function DelegationBadge({ s }: { s?: TurnSummaryEvent }) {
 }
 
 export function Inspector({ id, session, events, totals, windowTurns }: { id: string; session: Session; events: TraceEvent[]; totals: SessionTotals | null; windowTurns: number }) {
-  const [tab, setTab] = useState<"Inspector" | "State" | "Summary">("Inspector");
+  const [tab, setTab] = useState<"Inspector" | "State" | "Summary" | "Artifacts" | "Monitors">("Inspector");
   const [open, setOpen] = useState<number | null>(null);
   const calls = events.filter((e): e is CallEvent => e.event === "call");
   const byTurn = new Map<number, TurnSummaryEvent>();
@@ -48,8 +49,8 @@ export function Inspector({ id, session, events, totals, windowTurns }: { id: st
     <aside className="flex min-h-0 min-w-0 flex-col border-l border-zinc-200 bg-white">
       <div className="shrink-0 px-4 pt-3">
         <div className="inline-flex rounded-lg bg-zinc-100 p-0.5">
-          {(["Inspector", "State", "Summary"] as const).map((t) => {
-            const n = t === "Inspector" ? calls.length : t === "State" ? stateCount(session) : summaryCount(session);
+          {(["Inspector", "State", "Summary", "Artifacts", "Monitors"] as const).map((t) => {
+            const n = t === "Inspector" ? calls.length : t === "State" ? stateCount(session) : t === "Summary" ? summaryCount(session) : t === "Artifacts" ? artifactCount(session) : monitorCount(session);
             return (
               <button
                 key={t}
@@ -66,6 +67,8 @@ export function Inspector({ id, session, events, totals, windowTurns }: { id: st
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3">
         {tab === "State" && <StatePanel session={session} />}
         {tab === "Summary" && <SummaryPanel session={session} windowTurns={windowTurns} />}
+        {tab === "Artifacts" && <ArtifactsPanel session={session} />}
+        {tab === "Monitors" && <MonitorsPanel session={session} />}
         {tab === "Inspector" && (
           <>
             <div className="mb-3 flex min-w-0 items-stretch gap-2">
@@ -166,7 +169,7 @@ function CallRows({
       <tr className={`cursor-pointer border-t border-zinc-100 align-top hover:bg-indigo-50/60 ${open ? "bg-indigo-50/60" : ""} [&>td]:px-1 [&>td]:py-1.5 [&>td]:whitespace-nowrap`} onClick={toggle}>
         <td>{c.turn}</td><td>{c.mode}</td>
         <td>
-          <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${c.role === "orchestrator" ? "bg-indigo-100 text-indigo-700" : c.role === "extractor" ? "bg-emerald-100 text-emerald-700" : c.role === "summarizer" ? "bg-sky-100 text-sky-700" : "bg-zinc-100 text-zinc-700"}`}>{c.role}</span>
+          <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${c.role === "orchestrator" ? "bg-indigo-100 text-indigo-700" : c.role === "extractor" ? "bg-emerald-100 text-emerald-700" : c.role === "summarizer" ? "bg-sky-100 text-sky-700" : c.role === "triage" || c.role === "artifact_qa" ? "bg-fuchsia-100 text-fuchsia-700" : "bg-zinc-100 text-zinc-700"}`}>{c.role}</span>
           {c.delegation_index !== undefined ? ` #${c.delegation_index}` : ""}
           {c.need_context && <div className="text-zinc-500">need_context</div>}
           {c.tool_calls.length > 0 && <div className="text-zinc-500">→ {c.tool_calls.length} ask_model</div>}

@@ -115,6 +115,61 @@ export interface Session {
   blackboard?: BlackboardStore;
   /** Mode 3: rolling summary of the turns that left the active window. */
   summary?: RollingSummary;
+  /** M5: deterministic registry of URLs / file paths / named code blocks seen in the session. */
+  artifacts?: SessionArtifact[];
+  /** M5: audit log of every monitor event (including dropped duplicates). */
+  monitor_events?: MonitorEventRecord[];
+  /** M5: sha256 of the last normalized payload per monitor source (stage 1 pre-filter). */
+  monitor_hashes?: Record<string, string>;
+  /** M5: concise notes the triage gate kept without interrupting the main model. */
+  monitor_notes?: { ts: string; source: string; note: string }[];
+}
+
+// ---- M5 artifact registry + monitor triage gate ----
+export type ArtifactKind =
+  | "github_repo" | "github_pr" | "github_issue" | "github_actions_run" | "url" | "file_path" | "code_block";
+export interface SessionArtifact {
+  id: string;
+  kind: ArtifactKind;
+  label: string;
+  /** Verbatim URL / path as first seen. */
+  value: string;
+  /** code_block only: the block body, verbatim. */
+  content?: string;
+  /** Short one-line excerpt of the text around the latest mention (helps lookups tell artifacts apart). */
+  context?: string;
+  /** Visible turn in which the artifact was last seen. */
+  source_turn: number;
+  source: "user" | "assistant" | "attachment" | "monitor";
+  created_at: string;
+  updated_at: string;
+  /** Starts at 1; incremented when a code block's content changes. */
+  version: number;
+}
+export type TriageDecision = "dropped_unchanged" | "ignore" | "note" | "escalate";
+export interface MonitorEventRecord {
+  id: string;
+  ts: string;
+  source: string;
+  kind: string;
+  label?: string;
+  payload: string;
+  payload_hash: string;
+  decision: TriageDecision;
+  /** The cheap triage failed or was uncertain, so the decision was coerced to "escalate". */
+  fail_open?: boolean;
+  reason: string;
+  note?: string;
+  urgency?: "low" | "medium" | "high";
+  model?: string;
+  provider?: ProviderName;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  latency_ms: number;
+  /** Visible turn of the main-slot turn this event triggered. */
+  escalated_turn?: number | null;
 }
 
 // ---- Mode 2 blackboard (SPEC section 6) ----
@@ -237,7 +292,7 @@ export interface CallEvent extends BaseEvent {
   event: "call";
   turn: number;
   mode: Mode;
-  role: "responder" | "orchestrator" | "specialist" | "extractor" | "summarizer";
+  role: "responder" | "orchestrator" | "specialist" | "extractor" | "summarizer" | "artifact_qa" | "triage";
   slot: SlotName;
   provider: ProviderName;
   model: string;
@@ -373,8 +428,13 @@ export interface IdleGapEvent extends BaseEvent {
   /** Cache state label applied to every later turn. */
   cache_state: "post_ttl";
 }
+export interface MonitorTraceEvent extends BaseEvent {
+  event: "monitor_event";
+  turn: number;
+  record: MonitorEventRecord;
+}
 export type TraceEvent =
-  | IdleGapEvent | UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent
+  | MonitorTraceEvent | IdleGapEvent | UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent
   | StatePatchEvent | StateCompactEvent | SummaryUpdateEvent;
 
 // ---- HTTP API payloads ----
@@ -396,6 +456,96 @@ export interface TurnResponse {
   blackboard?: BlackboardStore;
   /** Mode 3: the rolling summary after this turn's refresh. */
   rolling_summary?: RollingSummary;
+}
+
+// ---- M5 API payloads ----
+export interface ArtifactsResponse {
+  artifacts: SessionArtifact[];
+}
+export interface AskArtifactsResponse {
+  answer: string;
+  matched_ids: string[];
+  usage: Usage;
+  latency_ms: number;
+  model: string;
+  provider: ProviderName;
+}
+export interface MonitorEventRequest {
+  source: string;
+  kind: string;
+  payload: string;
+  label?: string;
+}
+export interface MonitorEventResponse {
+  event: MonitorEventRecord;
+  reply?: TurnResponse;
+}
+export interface MonitorEventsResponse {
+  events: MonitorEventRecord[];
+  notes: NonNullable<Session["monitor_notes"]>;
+}
+
+// ---- Scenario E (M5) benchmark summary: data/replays/scenario-E-latest.json ----
+export interface M5StrategyTotals {
+  strategy: "naive" | "m5";
+  /** Calls on the main (Opus) slot. */
+  main_turns: number;
+  cheap_calls: number;
+  total_calls: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  reread_per_written: number | null;
+  est_cost_usd: number;
+  actual_cost_usd: number;
+  total_latency_ms: number;
+  trace_file: string;
+}
+export interface M5EventResult {
+  n: number;
+  source: string;
+  expected: "routine" | "escalate";
+  decision: TriageDecision | "naive_turn";
+  fail_open: boolean;
+  reason: string;
+  input_tokens: number;
+  cost_usd: number | null;
+  latency_ms: number;
+  escalated_turn: number | null;
+}
+export interface M5LookupResult {
+  question: string;
+  expected: string;
+  naive: { exact_match: boolean; latency_ms: number; input_tokens: number; est_cost_usd: number; answer: string };
+  m5: { exact_match: boolean; latency_ms: number; input_tokens: number; est_cost_usd: number; answer: string };
+}
+export interface M5ReplaySummary {
+  scenario: "E";
+  title: string;
+  mock: boolean;
+  run_at: string;
+  models: Record<SlotName, string>;
+  providers: Record<SlotName, ProviderName>;
+  naive: M5StrategyTotals;
+  m5: M5StrategyTotals;
+  comparison: { opus_turns_saved: number; cost_savings_pct: number | null; input_token_savings_pct: number | null };
+  triage: {
+    events_total: number;
+    dropped_unchanged: number;
+    routine_handled: number;
+    escalations_total: number;
+    expected_escalations: number;
+    escalation_recall: number;
+    false_negatives: number;
+    false_positives: number;
+    fail_open_count: number;
+    events: M5EventResult[];
+  };
+  artifact_lookups: {
+    accuracy_naive: number;
+    accuracy_m5: number;
+    questions: M5LookupResult[];
+  };
 }
 
 // ---- Scenarios (SCENARIOS.md) ----

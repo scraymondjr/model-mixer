@@ -15,6 +15,7 @@ import {
   BASE_SYSTEM, HttpError, callModel, estTokens, logModelSwitch, newStats, nextTurnNumber, turnSummary, withAttachments,
   type TurnStats,
 } from "./common.js";
+import { renderVerbatimArtifacts } from "./artifacts.js";
 import { logEvent, saveSession } from "./sessions.js";
 import type { ChatMessage, RollingSummary, Session, SlotName, Turn, TurnResponse } from "../shared/types.js";
 
@@ -23,6 +24,7 @@ Write an updated summary of at most 500 tokens with these labeled parts:
 GOAL / CONSTRAINTS / DECISIONS (with reasons) / FACTS ESTABLISHED / TRIED AND REJECTED (what and why) / USER PREFERENCES (style, format, tone) / OPEN QUESTIONS / CURRENT ARTIFACT (name + one-line state).
 Keep exact values the user gave (numbers, names, limits, phrases). Keep rejected approaches so they are not suggested again. Drop small talk. Output only the summary.`;
 export const SUMMARY_HEADER = "[Summary of earlier conversation]";
+export const ARTIFACTS_HEADER = "[Session artifacts (verbatim; copy these exactly, never reconstruct them)]";
 export const MODE3_SYSTEM = BASE_SYSTEM;
 
 export const summarizerPrompt = (target: number) =>
@@ -55,7 +57,14 @@ export function buildMode3Messages(s: Session, text: string, attachments: string
   const msgs: ChatMessage[] = [{ role: "system", content: MODE3_SYSTEM }];
   const sum = s.summary?.text.trim();
   if (sum) msgs.push({ role: "user", content: `${SUMMARY_HEADER}\n${sum}` });
-  for (const v of activeWindow(s, windowTurns)) {
+  // M5: URLs / paths / named code blocks go in verbatim (mirrors Mode 2's artifact binding), so the model copies
+  // them instead of reconstructing them from a lossy summary. Artifacts whose text is already in the raw window
+  // or the current turn are skipped (no duplication).
+  const win = activeWindow(s, windowTurns);
+  const raw = [...win.map((v) => `${withAttachments(s, v.user.text, v.user.attachments)}\n${v.assistant!.text}`), withAttachments(s, text, attachments)].join("\n");
+  const needed = (s.artifacts ?? []).filter((a) => !raw.includes(a.content ?? a.value));
+  if (needed.length) msgs.push({ role: "user", content: `${ARTIFACTS_HEADER}\n${renderVerbatimArtifacts(needed)}` });
+  for (const v of win) {
     msgs.push({ role: "user", content: withAttachments(s, v.user.text, v.user.attachments) });
     msgs.push({ role: "assistant", content: v.assistant!.text });
   }

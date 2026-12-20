@@ -1,5 +1,6 @@
 // Thin HTTP client. No business logic: every call maps 1:1 to a server endpoint.
 import type {
+  ArtifactsResponse, AskArtifactsResponse, M5ReplaySummary, MonitorEventRequest, MonitorEventResponse, MonitorEventsResponse,
   ConfigResponse, ReplayRunRequest, ReplaysResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, Mode, TraceEvent, TurnResponse,
 } from "../shared/types";
 
@@ -31,5 +32,10 @@ export const api = {
   events: (id: string) => fetch(`/api/sessions/${id}/events`).then(j<TraceEvent[]>),
   replays: () => fetch("/api/replays").then(j<ReplaysResponse>),
   runReplay: (req: ReplayRunRequest) => post("/api/replays/run", req).then(j<ReplaysResponse>),
+  getArtifacts: (id: string) => fetch(`/api/sessions/${id}/artifacts`).then(j<ArtifactsResponse>),
+  askArtifacts: (id: string, question: string) => post(`/api/sessions/${id}/ask-artifacts`, { question }).then(j<AskArtifactsResponse>),
+  getMonitorEvents: (id: string) => fetch(`/api/sessions/${id}/monitor-events`).then(j<MonitorEventsResponse>),
+  postMonitorEvent: (id: string, e: MonitorEventRequest) => post(`/api/sessions/${id}/events`, e).then(j<MonitorEventResponse>),
+  getM5Replay: () => fetch("/api/replays/m5").then(j<M5ReplaySummary>),
   exportUrl: (id: string) => `/api/sessions/${id}/export`,
 };

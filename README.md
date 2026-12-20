@@ -65,3 +65,20 @@ If time runs short, M3 can be done by hand: paste the scenario turns yourself an
   `npm run replay -- --scenario A --modes 0,3 --slot main=opencode-go:glm-5.3-flash --slot specialist=claude-cli:opus --slot cheap=opencode-go:glm-5.3-flash`.
   `--provider mixed` means "each slot keeps its configured/overridden provider" (same as omitting it); `--provider opencode-go` forces all slots. Precedence: `MMCL_FORCE_MOCK` / `--mock` > `--slot` > `--provider` > config. The API takes `slots: {main: "opencode-go:glm-5.3-flash"}` on `POST /api/replays/run`. Summaries record `providers` per slot next to `models`.
 - **Re-reads** (`reread_per_written` = input tokens / output tokens, 2 decimals): input tokens read per output token written; in the summary JSON/CSV and the `/scoreboard` "Re-reads" column.
+
+## M5: artifact registry, monitor triage gate, Scenario E
+
+Everything below is headless (`server/`); the UI only renders it (Inspector **Artifacts** / **Monitors** tabs, Scoreboard filter **E**).
+
+- **Artifact registry** (`server/artifacts.ts`): every turn in every mode (user text, attachments, assistant reply) and every monitor payload is scanned deterministically (no LLM) for GitHub repo / PR / issue / Actions-run URLs, other URLs, file paths and named code blocks. Stored on `session.artifacts` (deduped, `art_N` ids, `version` bumps when a code block changes). Mode 3 injects them verbatim after the rolling summary.
+- **Monitor triage gate** (`server/triage.ts`): identical payloads (sha256 of the whitespace-normalized text, per source) are dropped without a model call; changed ones are triaged by the cheap slot (`ignore | note | escalate`, fail-open to `escalate`); escalations run a real main-slot turn.
+
+| Endpoint | Body | Returns |
+| --- | --- | --- |
+| `GET /api/sessions/:id/artifacts` | | `{ artifacts }` |
+| `POST /api/sessions/:id/ask-artifacts` | `{ question }` | `{ answer, matched_ids, usage, latency_ms, model, provider }` (cheap slot, compact index only) |
+| `POST /api/sessions/:id/events` | `{ source, kind, payload, label? }` | `{ event, reply? }` (`reply` is the main turn when escalated) |
+| `GET /api/sessions/:id/monitor-events` | | `{ events, notes }` (`GET .../events` remains the raw trace array) |
+| `GET /api/replays/m5` | | Scenario E summary (404 until `npm run eval:m5` has run) |
+
+- **Scenario E benchmark**: `npm run eval:m5 -- [--provider mock|openrouter|claude-cli|opencode-go|mixed] [--slot name=provider:model ...] [--out dir]` (mock when no provider/slot is given). Runs a Naive Mode 0 coordinator and the M5 strategy over the same 2 setup turns, 8 monitor events and 2 artifact lookups, and writes `data/replays/scenario-E-latest.json` (+ traces under `data/replays/E/`).

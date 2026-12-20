@@ -12,6 +12,7 @@
     "dev:ui": "vite",
     "start": "tsx server/index.ts",
     "replay": "tsx server/replay.ts",
+    "eval:m5": "tsx server/eval-m5.ts",
     "test": "node scripts/lint.mjs && tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/lint.mjs && tsc --noEmit && vite build",

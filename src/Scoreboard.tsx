@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { api } from "./api";
-import type { CacheState, ReplayModeSummary, ReplayScenarioSummary } from "../shared/types";
+import type { CacheState, M5ReplaySummary, M5StrategyTotals, ReplayModeSummary, ReplayScenarioSummary } from "../shared/types";
 
-type Filter = "all" | "A" | "B" | "C" | "D";
-const FILTERS: Filter[] = ["all", "A", "B", "C", "D"];
+type Filter = "all" | "A" | "B" | "C" | "D" | "E";
+const FILTERS: Filter[] = ["all", "A", "B", "C", "D", "E"];
 const CACHE_TONE: Record<CacheState, string> = {
   cold: "bg-sky-50 text-sky-800 ring-sky-300",
   warm: "bg-emerald-50 text-emerald-800 ring-emerald-300",
@@ -108,6 +108,78 @@ function ScenarioCard({ s }: { s: ReplayScenarioSummary }) {
   );
 }
 
+function Pair({ label, naive, m5, good }: { label: string; naive: string; m5: string; good?: boolean }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-zinc-200 bg-white px-3 py-2">
+      <div className="truncate text-[11px] uppercase tracking-wide text-zinc-500">{label}</div>
+      <div className="flex items-baseline gap-2 tabular-nums">
+        <span className="text-sm text-zinc-500" title="Naive coordinator (Mode 0, every event a full-history turn)">{naive}</span>
+        <span className="text-zinc-300">→</span>
+        <span className={`text-lg font-semibold ${good === false ? "text-amber-700" : "text-emerald-700"}`} title="M5: triage gate + artifact registry">{m5}</span>
+      </div>
+    </div>
+  );
+}
+
+const pctOrDash = (n: number | null | undefined) => (n == null ? "—" : `${n}%`);
+
+/** Scenario E · M5 Monitor Triage + Artifacts: Naive vs M5 (data: GET /api/replays/m5, written by npm run eval:m5). */
+function ScenarioECard({ e }: { e: M5ReplaySummary }) {
+  const t = e.triage;
+  const cmp = (k: keyof M5StrategyTotals) => ({ naive: e.naive[k], m5: e.m5[k] });
+  const reread = cmp("reread_per_written");
+  return (
+    <section className="min-w-0 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-100 px-3 py-2">
+        <h2 className="min-w-0 truncate text-sm font-semibold text-zinc-900">Scenario E · M5 Monitor Triage + Artifacts</h2>
+        {e.mock && <Badge tone="bg-zinc-100 text-zinc-600 ring-zinc-300" title="canned replies: verifies plumbing, not fidelity">mock</Badge>}
+        <span className="ml-auto text-[11px] text-zinc-400">{new Date(e.run_at).toLocaleString()}</span>
+      </header>
+      <div className="grid min-w-0 grid-cols-2 gap-2 p-3 sm:grid-cols-4">
+        <Pair label="Opus turns" naive={String(e.naive.main_turns)} m5={String(e.m5.main_turns)} />
+        <Pair label="Cost (est)" naive={usd(e.naive.est_cost_usd)} m5={usd(e.m5.est_cost_usd)} />
+        <Pair label="Input tokens" naive={num(e.naive.input_tokens)} m5={num(e.m5.input_tokens)} />
+        <Pair label="Re-reads" naive={String(reread.naive ?? "—")} m5={String(reread.m5 ?? "—")} />
+        <Kpi label="Opus turns saved" value={String(e.comparison.opus_turns_saved)} sub={`${e.m5.cheap_calls} cheap calls added`} tone="text-emerald-700" />
+        <Kpi label="Cost savings" value={pctOrDash(e.comparison.cost_savings_pct)} sub={`input tokens ${pctOrDash(e.comparison.input_token_savings_pct)}`} tone={(e.comparison.cost_savings_pct ?? 0) > 0 ? "text-emerald-700" : "text-amber-700"} />
+        <Kpi label="Escalation recall" value={`${Math.round(t.escalation_recall * 100)}%`} sub={`${t.escalations_total} escalated · ${t.expected_escalations} expected`} tone={t.escalation_recall >= 1 ? "text-emerald-700" : "text-red-700"} />
+        <Kpi label="FN / FP" value={`${t.false_negatives} / ${t.false_positives}`} sub={`${t.dropped_unchanged} dropped · ${t.routine_handled} routine · ${t.fail_open_count} fail-open`} tone={t.false_negatives === 0 ? "text-emerald-700" : "text-red-700"} />
+      </div>
+      <div className="grid min-w-0 gap-2 border-t border-zinc-100 p-3 sm:grid-cols-2">
+        <div className="min-w-0 text-xs">
+          <div className="mb-1 font-medium text-zinc-800">Monitor events (M5 decision)</div>
+          <ul className="space-y-0.5">
+            {t.events.map((ev) => (
+              <li key={ev.n} className="flex min-w-0 items-center gap-1.5">
+                <span className="w-4 shrink-0 tabular-nums text-zinc-400">{ev.n}</span>
+                <Badge tone={ev.decision === "escalate" ? "bg-red-50 text-red-700 ring-red-300" : ev.decision === "dropped_unchanged" ? "bg-zinc-100 text-zinc-600 ring-zinc-300" : "bg-sky-50 text-sky-700 ring-sky-200"}>{ev.decision}{ev.fail_open ? " (fail-open)" : ""}</Badge>
+                <span className="min-w-0 truncate text-zinc-600" title={ev.reason}>{ev.source}</span>
+                {ev.expected === "escalate" && <span className="shrink-0 text-[10px] text-red-600">must escalate</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="min-w-0 text-xs">
+          <div className="mb-1 font-medium text-zinc-800">Artifact lookups · accuracy naive {Math.round(e.artifact_lookups.accuracy_naive * 100)}% / M5 {Math.round(e.artifact_lookups.accuracy_m5 * 100)}%</div>
+          <ul className="space-y-1.5">
+            {e.artifact_lookups.questions.map((q) => (
+              <li key={q.question} className="min-w-0">
+                <div className="truncate text-zinc-700" title={q.question}>{q.question}</div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums text-[11px] text-zinc-500">
+                  <Badge tone={q.naive.exact_match ? "bg-emerald-50 text-emerald-800 ring-emerald-300" : "bg-red-50 text-red-700 ring-red-300"}>naive {q.naive.exact_match ? "✓" : "✗"}</Badge>
+                  <span>{num(q.naive.input_tokens)} tok · {usd(q.naive.est_cost_usd)} · {ms(q.naive.latency_ms)}</span>
+                  <Badge tone={q.m5.exact_match ? "bg-emerald-50 text-emerald-800 ring-emerald-300" : "bg-red-50 text-red-700 ring-red-300"}>M5 {q.m5.exact_match ? "✓" : "✗"}</Badge>
+                  <span>{num(q.m5.input_tokens)} tok · {usd(q.m5.est_cost_usd)} · {ms(q.m5.latency_ms)}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone: string }) {
   return (
     <div className="min-w-0 rounded-lg border border-zinc-200 bg-white px-3 py-2 shadow-sm">
@@ -120,6 +192,7 @@ function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: 
 
 export function Scoreboard() {
   const [data, setData] = useState<ReplayScenarioSummary[] | null>(null);
+  const [m5, setM5] = useState<M5ReplaySummary | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [cache, setCache] = useState<CacheState>("warm");
   const [running, setRunning] = useState(false);
@@ -132,8 +205,10 @@ export function Scoreboard() {
     } catch (e) {
       setError((e as Error).message);
     }
+    setM5(await api.getM5Replay().catch(() => null)); // 404 until `npm run eval:m5` has run
   }
   async function run() {
+    if (filter === "E") return; // produced by npm run eval:m5
     setRunning(true);
     setError(null);
     try {
@@ -186,7 +261,7 @@ export function Scoreboard() {
             </select>
           </label>
           <Badge tone={CACHE_TONE[cache]} title="cache state the next run will be labelled with">{cache}</Badge>
-          <button className={`${btn} ml-auto bg-indigo-600 text-white hover:bg-indigo-500`} disabled={running} onClick={() => void run()}>
+          <button className={`${btn} ml-auto bg-indigo-600 text-white hover:bg-indigo-500`} disabled={running || filter === "E"} title={filter === "E" ? "Scenario E is produced by: npm run eval:m5" : undefined} onClick={() => void run()}>
             {running ? "Running…" : `Run Mock Replay${filter === "all" ? " (all)" : ` (${filter})`}`}
           </button>
           <button className={`${btn} border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100`} disabled={running} onClick={() => void refresh()}>Refresh</button>
@@ -201,12 +276,18 @@ export function Scoreboard() {
           <Kpi label="Scenarios loaded" value={`${data?.length ?? 0} / 4`} sub={data ? data.map((s) => s.scenario).join(" ") || "run a mock replay" : "loading…"} tone="text-indigo-700" />
         </div>
 
-        {data && shown.length === 0 && (
+        {data && shown.length === 0 && filter !== "E" && (
           <div className="rounded-xl border border-dashed border-zinc-300 bg-white px-4 py-8 text-center text-sm text-zinc-500">
             No replay data{filter === "all" ? "" : ` for scenario ${filter}`} yet. Click <b>Run Mock Replay</b> or run <code className="rounded bg-zinc-100 px-1">npm run replay -- --scenario A --modes 0,1,2,3 --mock</code>.
           </div>
         )}
         {shown.map((s) => <ScenarioCard key={s.scenario} s={s} />)}
+        {(filter === "all" || filter === "E") && m5 && <ScenarioECard e={m5} />}
+        {filter === "E" && !m5 && (
+          <div className="rounded-xl border border-dashed border-zinc-300 bg-white px-4 py-8 text-center text-sm text-zinc-500">
+            No Scenario E data yet. Run <code className="rounded bg-zinc-100 px-1">npm run eval:m5</code> (mock by default) and click Refresh.
+          </div>
+        )}
         <p className="pb-2 text-[11px] leading-snug text-zinc-500">
           Cost est = cached reference pricing over every call (orchestrator, specialist, retries, extractor, summarizer); actual is $0 for mock runs.
           vs Mode 0 is a % change in cost against the same scenario's Mode 0 (lower is better). Mock replies verify plumbing only; checkpoint scores are keyword heuristics, not fidelity.
