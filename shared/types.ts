@@ -79,6 +79,8 @@ export interface Session {
   id: string;
   created: string;
   mode: Mode;
+  /** Human-readable label (UI/API only; never sent to models). */
+  name?: string;
   scenario?: "A" | "B" | "C" | "D";
   /** Mode 1 only: Mode 1-forced (main writes the brief, the turn's scripted slot answers from it). */
   forced_delegation?: boolean;
@@ -179,12 +181,19 @@ export interface ModeSwitchEvent extends BaseEvent {
   forced_from?: boolean;
   forced_to?: boolean;
 }
+export interface SessionRenameEvent extends BaseEvent {
+  event: "session_rename";
+  turn: number;
+  from?: string;
+  to: string;
+  source: "rename" | "auto";
+}
 export interface ErrorEvent extends BaseEvent {
   event: "error";
   turn: number;
   message: string;
 }
-export type TraceEvent = UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | ErrorEvent;
+export type TraceEvent = UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent;
 
 // ---- HTTP API payloads ----
 export interface ConfigResponse {
@@ -237,6 +246,7 @@ export interface ScenarioHint {
 export interface SessionListItem {
   id: string;
   created: string;
+  name?: string;
   mode: Mode;
   forced_delegation: boolean;
   turns: number;

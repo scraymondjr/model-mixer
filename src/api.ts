@@ -19,6 +19,8 @@ export const api = {
     post("/api/sessions", { mode, forced_delegation, scenario }).then(j<Session>),
   setMode: (id: string, mode: 0 | 1, forced_delegation: boolean) =>
     post(`/api/sessions/${id}/mode`, { mode, forced_delegation }).then(j<Session>),
+  renameSession: (id: string, name: string) =>
+    fetch(`/api/sessions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<Session>),
   session: (id: string) => fetch(`/api/sessions/${id}`).then(j<Session>),
   summary: (id: string) => fetch(`/api/sessions/${id}/summary`).then(j<SessionTotals>),
   hint: (id: string) => fetch(`/api/sessions/${id}/hint`).then(j<ScenarioHint>),

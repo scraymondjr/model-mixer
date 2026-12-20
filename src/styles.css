@@ -55,3 +55,6 @@ button.chip.on { background: #dff3e4; border-color: #8fcf9f; }
 .paste input { width: 160px; }
 .paste textarea { height: 48px; }
 form { align-items: stretch; }
+.rename { display: inline-flex; align-items: center; gap: 0; }
+.rename input { width: 200px; margin-left: 8px; padding: 3px 6px; font-size: 13px; }
+.rename-error { color: #b42318; font-size: 12px; margin-left: 8px; }

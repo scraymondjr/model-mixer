@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { ROOT, SLOT_NAMES, loadConfig, providerAvailable } from "./config.js";
-import { createSession, listSessions, loadSession, logEvent, readEvents, readRawJsonl, saveSession, validId } from "./sessions.js";
+import { createSession, listSessions, loadSession, logEvent, readEvents, readRawJsonl, saveSession, setSessionName, validId } from "./sessions.js";
 import { HttpError, runTurn } from "./turns.js";
 import { computeTotals } from "./totals.js";
 import { SCENARIOS, getScenario, nextHint, scenarioIds } from "./scenarios.js";
@@ -44,11 +44,13 @@ function parseMode(body: { mode?: unknown; forced_delegation?: unknown }, fallba
 }
 
 app.post("/api/sessions", async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { mode?: unknown; forced_delegation?: unknown; scenario?: Session["scenario"] };
+  const body = (await c.req.json().catch(() => ({}))) as { mode?: unknown; forced_delegation?: unknown; scenario?: Session["scenario"]; name?: unknown };
   const { mode, forced } = parseMode(body, loadConfig().defaults.mode);
   if (body.scenario && !getScenario(body.scenario)) throw new HttpError(400, "bad scenario");
   const sc = body.scenario ? getScenario(body.scenario) : undefined;
-  return c.json(createSession(mode, sc?.id, sc?.attachments, forced), 201);
+  if (body.name !== undefined && typeof body.name !== "string") throw new HttpError(400, "name must be a string");
+  const name = body.name?.trim() || (sc ? `Scenario ${sc.id} · ${sc.title}` : undefined);
+  return c.json(createSession(mode, sc?.id, sc?.attachments, forced, name), 201);
 });
 
 app.get("/api/scenarios", (c) => c.json(scenarioIds.map((id) => SCENARIOS[id])));
@@ -68,6 +70,17 @@ function need(id: string): Session {
 app.get("/api/sessions/:id", (c) => c.json(need(c.req.param("id"))));
 app.get("/api/sessions/:id/summary", (c) => c.json(computeTotals(readEvents(need(c.req.param("id")).id))));
 app.get("/api/sessions/:id/hint", (c) => c.json(nextHint(need(c.req.param("id")))));
+
+app.patch("/api/sessions/:id", async (c) => {
+  const s = need(c.req.param("id"));
+  const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+  if (!body || typeof body.name !== "string") throw new HttpError(400, "name (string) is required");
+  const name = body.name.trim();
+  if (!name) throw new HttpError(400, "name must not be blank");
+  if (name.length > 120) throw new HttpError(400, "name too long (max 120 chars)");
+  if (name !== s.name) setSessionName(s, name, "rename");
+  return c.json(s);
+});
 
 app.post("/api/sessions/:id/turns", async (c) => {
   const s = need(c.req.param("id"));

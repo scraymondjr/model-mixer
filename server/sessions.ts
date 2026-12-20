@@ -15,6 +15,7 @@ export function createSession(
   scenario?: Session["scenario"],
   attachments: Record<string, string> = {},
   forcedDelegation = false,
+  name?: string,
 ): Session {
   mkdirSync(sessionsDir(), { recursive: true });
   const id = `s_${new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}_${randomBytes(2).toString("hex")}`;
@@ -23,6 +24,7 @@ export function createSession(
     created: new Date().toISOString(),
     mode,
     forced_delegation: mode === 1 && forcedDelegation,
+    ...(name ? { name } : {}),
     scenario,
     transcript: [],
     attachments: { ...attachments },
@@ -49,12 +51,38 @@ export function listSessions(): SessionListItem[] {
     .map((s) => ({
       id: s.id,
       created: s.created,
+      name: s.name,
       mode: s.mode,
       forced_delegation: Boolean(s.forced_delegation),
       turns: s.transcript.length,
       scenario: s.scenario,
     }))
     .sort((a, b) => b.created.localeCompare(a.created));
+}
+
+/**
+ * Set the session name and persist it. Manual renames log a session_rename event; auto-naming does
+ * not (the name is derivable from the first user_turn, and c2's export test pins the exact event list).
+ */
+export function setSessionName(s: Session, name: string, source: "rename" | "auto"): void {
+  const from = s.name;
+  s.name = name;
+  saveSession(s);
+  if (source === "auto") return;
+  logEvent({
+    session: s.id,
+    event: "session_rename",
+    turn: s.transcript.filter((t) => t.role === "user").length,
+    ...(from ? { from } : {}),
+    to: name,
+    source,
+  });
+}
+
+/** Name derived from the first user message: whitespace collapsed, max 48 chars incl. trailing "…". */
+export function autoName(text: string, max = 48): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length <= max ? t : t.slice(0, max - 1).trimEnd() + "…";
 }
 
 /** Append one trace event (one JSON line). */

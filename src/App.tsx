@@ -34,6 +34,9 @@ export function App() {
   const [pasting, setPasting] = useState(false);
   const [pasteName, setPasteName] = useState("");
   const [pasteText, setPasteText] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameText, setRenameText] = useState("");
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const booted = useRef(false);
@@ -59,6 +62,7 @@ export function App() {
       const s = await api.createSession(...modeArgs(modeChoice), scenario);
       setText("");
       setSelected([]);
+      setRenaming(false);
       await load(s.id);
     } catch (e) {
       fail(e);
@@ -88,9 +92,22 @@ export function App() {
     }
   }
 
+  async function submitRename() {
+    if (!session) return;
+    try {
+      await api.renameSession(session.id, renameText);
+      setRenaming(false);
+      setRenameError(null);
+      await load(session.id);
+    } catch (e) {
+      setRenameError((e as Error).message);
+    }
+  }
+
   async function openSession(id: string) {
     try {
       setError(null);
+      setRenaming(false);
       setText("");
       setSelected([]);
       await load(id);
@@ -169,12 +186,38 @@ export function App() {
           Session{" "}
           <select value={session?.id ?? ""} onChange={(e) => void openSession(e.target.value)}>
             {sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.id}{s.scenario ? ` [${s.scenario}]` : ""} · {modeLabel(s.mode, s.forced_delegation)} · {s.turns} msgs
+              <option key={s.id} value={s.id} title={s.id}>
+                {s.name || `${s.id}${s.scenario ? ` [${s.scenario}]` : ""}`} · {modeLabel(s.mode, s.forced_delegation)} · {s.turns} msgs
               </option>
             ))}
           </select>
         </label>
+        {renaming ? (
+          <span className="rename">
+            <input
+              autoFocus
+              value={renameText}
+              placeholder="Session name"
+              onChange={(e) => setRenameText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submitRename();
+                if (e.key === "Escape") { setRenaming(false); setRenameError(null); }
+              }}
+            />
+            <button className="small" onClick={() => void submitRename()}>Save</button>
+            <button className="small secondary" onClick={() => { setRenaming(false); setRenameError(null); }}>Cancel</button>
+            {renameError && <span className="rename-error">{renameError}</span>}
+          </span>
+        ) : (
+          <button
+            className="small secondary"
+            disabled={!session}
+            title="Rename this session"
+            onClick={() => { setRenameText(session?.name ?? ""); setRenameError(null); setRenaming(true); }}
+          >
+            Rename
+          </button>
+        )}
         <button className="small" onClick={() => void start()}>New session</button>
         <label>
           Scenario{" "}

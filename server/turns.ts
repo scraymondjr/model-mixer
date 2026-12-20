@@ -2,7 +2,7 @@
 import { SLOT_NAMES, effectiveModel, loadConfig, providerAvailable } from "./config.js";
 import { BASE_SYSTEM, HttpError, callModel, newStats, round, withAttachments } from "./common.js";
 import { runMode1Turn } from "./mode1.js";
-import { logEvent, saveSession } from "./sessions.js";
+import { autoName, logEvent, saveSession, setSessionName } from "./sessions.js";
 import type { ChatMessage, Session, SlotName, TurnRequest, TurnResponse, TurnSummaryEvent } from "../shared/types.js";
 
 export { HttpError };
@@ -33,6 +33,8 @@ export async function runTurn(
   for (const a of attachments) if (!(a in s.attachments)) throw new HttpError(400, `unknown attachment: ${a}`);
   if (!providerAvailable(slot.provider))
     throw new HttpError(409, `provider "${slot.provider}" is not configured (set its key in .env)`);
+
+  if (!s.name) setSessionName(s, autoName(text), "auto");
 
   if (s.mode === 1) return runMode1Turn(s, { text, slot: slotName, attachments }, onToken);
 
