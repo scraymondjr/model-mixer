@@ -101,6 +101,7 @@ export async function callModel(
     messages: ChatMessage[];
     tools?: ToolDef[];
     response_format?: ChatRequest["response_format"];
+    json_schema?: ChatRequest["json_schema"];
     temperature?: number;
     max_tokens?: number;
     onToken?: (t: string) => void;
@@ -116,6 +117,7 @@ export async function callModel(
         model,
         messages: opts.messages,
         ...(opts.tools ? { tools: opts.tools } : {}),
+        ...(opts.json_schema ? { json_schema: opts.json_schema } : {}),
         ...(opts.response_format ? { response_format: opts.response_format } : {}),
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
         ...(opts.max_tokens !== undefined ? { max_tokens: opts.max_tokens } : {}),

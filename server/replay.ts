@@ -13,7 +13,7 @@ import { runTurn } from "./turns.js";
 import { isMockFastMode, resetMockCache, setMockCacheMode, setMockFastMode } from "./providers/mock.js";
 import type {
   CacheState, CallEvent, CheckpointResult, ReplayMode, ReplayModeSummary, ReplayRunRequest, ReplayScenarioSummary,
-  Scenario, SlotName, TraceEvent, TurnSummaryEvent,
+  ProviderName, Scenario, SlotName, TraceEvent, TurnSummaryEvent,
 } from "../shared/types.js";
 
 export interface ReplayOptions {
@@ -22,11 +22,14 @@ export interface ReplayOptions {
   forcedDelegation?: boolean;
   cache?: CacheState;
   mock?: boolean;
+  /** Force every slot onto this provider for the run (MMCL_FORCE_PROVIDER). Ignored when mock is set. */
+  provider?: ProviderName;
   /** Output root (default: data/replays, or REPLAYS_DIR). */
   outDir?: string;
   log?: (line: string) => void;
 }
 
+const PROVIDERS: ProviderName[] = ["mock", "openrouter", "claude-cli"];
 const MODE_ORDER: ReplayMode[] = ["0", "1", "1-forced", "2", "3"];
 export const CACHE_STATES: CacheState[] = ["cold", "warm", "post_ttl"];
 
@@ -249,7 +252,8 @@ export function runReplay(opts: ReplayOptions): Promise<ReplayScenarioSummary[]>
 async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[]> {
   const cache = opts.cache ?? "warm";
   if (!CACHE_STATES.includes(cache)) throw new HttpError(400, `bad cache "${String(cache)}"`);
-  const mock = opts.mock ?? false;
+  if (opts.provider !== undefined && !PROVIDERS.includes(opts.provider)) throw new HttpError(400, `bad provider "${String(opts.provider)}" (mock, openrouter, claude-cli)`);
+  const mock = opts.mock ?? opts.provider === "mock";
   const modes = resolveModes(opts.modes, opts.forcedDelegation ?? false);
   const ids = opts.scenario === "all" ? scenarioIds : [opts.scenario];
   for (const id of ids) if (!SCENARIOS[id]) throw new HttpError(400, `bad scenario "${String(id)}" (A, B, C, D or all)`);
@@ -258,11 +262,15 @@ async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[
 
   const prevFast = isMockFastMode();
   const prevForce = process.env.MMCL_FORCE_MOCK;
+  const prevProvider = process.env.MMCL_FORCE_PROVIDER;
+  if (!mock && opts.provider) process.env.MMCL_FORCE_PROVIDER = opts.provider;
   if (mock) {
     process.env.MMCL_FORCE_MOCK = "1";
     setMockFastMode(true);
   }
   try {
+    const cfg = loadConfig();
+    log(`Effective provider/models: ${SLOT_NAMES.map((n) => `${n}=${cfg.slots[n].provider}:${effectiveModel(cfg.slots[n])}`).join(" ")}`);
     for (const id of ids) {
       const sc = SCENARIOS[id];
       log(`Scenario ${id} · ${sc.title} · modes ${modes.join(",")} · cache ${cache}${mock ? " · mock" : ""}`);
@@ -309,6 +317,8 @@ async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[
       writeFileSync(resolve(sdir, "scores.json"), JSON.stringify(scores, null, 2));
     }
   } finally {
+    if (prevProvider === undefined) delete process.env.MMCL_FORCE_PROVIDER;
+    else process.env.MMCL_FORCE_PROVIDER = prevProvider;
     setCacheStateLabel(null);
     setMockCacheMode("warm");
     setMockFastMode(prevFast);
@@ -341,7 +351,12 @@ export function optionsFromRequest(body: ReplayRunRequest): ReplayOptions {
     if (body[k] !== undefined && typeof body[k] !== "boolean") throw new HttpError(400, `${k} must be a boolean`);
   const modes = body.modes ?? ["0", "1", "2", "3"];
   resolveModes(modes, body.forced_delegation ?? true); // validate early
-  return { scenario, modes, forcedDelegation: body.forced_delegation ?? true, cache: body.cache ?? "warm", mock: body.mock ?? true };
+  if (body.provider !== undefined && !PROVIDERS.includes(body.provider)) throw new HttpError(400, "provider must be mock, openrouter or claude-cli");
+  return {
+    scenario, modes, forcedDelegation: body.forced_delegation ?? true, cache: body.cache ?? "warm",
+    mock: body.mock ?? (body.provider === undefined || body.provider === "mock"),
+    ...(body.provider ? { provider: body.provider } : {}),
+  };
 }
 
 // ---- CLI ----
@@ -359,6 +374,8 @@ function parseArgs(argv: string[]): ReplayOptions & { help: boolean } {
     else if (a === "--forced-delegation") o.forcedDelegation = true;
     else if (a === "--cache") o.cache = val() as CacheState;
     else if (a === "--mock") o.mock = true;
+    else if (a === "--provider") o.provider = val() as ProviderName;
+    else if (a === "--claude-sub") o.provider = "claude-cli";
     else if (a === "--out") o.outDir = resolve(val());
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`unknown argument ${a}`);
@@ -371,7 +388,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const o = parseArgs(process.argv.slice(2));
     if (o.help) {
-      console.log("npm run replay -- --scenario A|B|C|D|all --modes 0,1,2,3 [--forced-delegation] [--cache cold|warm|post_ttl] [--mock] [--out dir]");
+      console.log("npm run replay -- --scenario A|B|C|D|all --modes 0,1,2,3 [--forced-delegation] [--cache cold|warm|post_ttl] [--mock] [--provider mock|openrouter|claude-cli | --claude-sub] [--out dir]");
     } else {
       const out = await runReplay({ ...o, log: (l) => console.log(l) });
       for (const s of out) {

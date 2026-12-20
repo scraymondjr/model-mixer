@@ -27,7 +27,7 @@ app.get("/api/config", (c) => {
   const body: ConfigResponse = {
     slots,
     defaults: cfg.defaults,
-    providers: { mock: { available: true }, openrouter: { available: providerAvailable("openrouter") } },
+    providers: { mock: { available: true }, openrouter: { available: providerAvailable("openrouter") }, "claude-cli": { available: providerAvailable("claude-cli") } },
   };
   return c.json(body);
 });

@@ -199,7 +199,7 @@ test("patch rules: no full-state replies, guarded keys never dropped silently, i
 
   const r = apply({ ops: [
     { op: "tombstone", key: "constraints", id: "c1", source_turn: 2 }, // no reason -> rejected
-    { op: "update", key: "decisions", id: "d9", value: "x", source_turn: 2 }, // unknown id
+    { op: "update", key: "decisions", id: "d9", source_turn: 2 }, // unknown id, no value
     { op: "add", key: "mood", value: "happy", source_turn: 2 }, // unknown key
     { op: "add", key: "constraints", value: "run on macos", source_turn: 2 }, // duplicate
     { op: "replace", key: "constraints", source_turn: 2 },
@@ -297,7 +297,7 @@ test("persistence: *.state.json keeps base, deltas, tombstones, materialized; JS
   assert.equal(bb.materialized.artifacts[0]!.content, s.attachments["worker.ts"]);
   const ev = await events(s.id);
   const t2 = responder(ev, 2).request_messages;
-  assert.ok(t2[t2.length - 1]!.content.includes(`[artifact: worker.ts (a1, updated turn 1)]\n${s.attachments["worker.ts"]}`));
+  assert.ok(t2.some((m) => m.content.includes(`[artifact: worker.ts (a1) · verbatim from attachment worker.ts]\n${s.attachments["worker.ts"]}`)));
   assert.ok(!t2[1]!.content.includes("queue.releaseStale"), "base snapshot carries artifact size, not content");
   assert.deepEqual(r2.blackboard!.deltas.map((d) => d.turn), [1, 2], "turn response carries the store as of that turn");
 

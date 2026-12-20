@@ -3,6 +3,7 @@
     "main": {
       "provider": "mock",
       "model": "mock-main",
+      "claude_model": "sonnet",
       "openrouter_model": "anthropic/claude-sonnet-4.5",
       "price_in_per_m": null,
       "price_cached_in_per_m": null,
@@ -12,6 +13,7 @@
     "specialist": {
       "provider": "mock",
       "model": "mock-specialist",
+      "claude_model": "opus",
       "openrouter_model": "openai/gpt-4.1",
       "price_in_per_m": null,
       "price_cached_in_per_m": null,
@@ -21,6 +23,7 @@
     "cheap": {
       "provider": "mock",
       "model": "mock-cheap",
+      "claude_model": "haiku",
       "openrouter_model": "google/gemini-2.5-flash",
       "price_in_per_m": null,
       "price_cached_in_per_m": null,

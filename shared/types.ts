@@ -13,6 +13,8 @@ export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   tool_call_id?: string;
+  /** Optional tool name on role "tool" messages. */
+  name?: string;
   tool_calls?: ToolCall[];
 }
 export interface ChatRequest {
@@ -20,6 +22,9 @@ export interface ChatRequest {
   messages: ChatMessage[];
   tools?: ToolDef[];
   response_format?: { type: "json_schema"; json_schema: object } | { type: "json_object" };
+  /** Explicit JSON schema for the reply (claude-cli enforces it; openrouter keeps using response_format). */
+  json_schema?: Record<string, unknown>;
+  tool_choice?: "auto" | "required" | "none" | { type: "function"; function: { name: string } };
   max_tokens?: number;
   temperature?: number;
   cache_hint?: "auto";
@@ -43,13 +48,15 @@ export interface ChatResult {
 
 export type Mode = 0 | 1 | 2 | 3;
 export type SlotName = "main" | "specialist" | "cheap";
-export type ProviderName = "mock" | "openrouter";
+export type ProviderName = "mock" | "openrouter" | "claude-cli";
 
 export interface SlotConfig {
   provider: ProviderName;
   model: string;
   /** Model id used when provider is switched to openrouter. */
   openrouter_model?: string;
+  /** Model alias used when provider is claude-cli (sonnet | opus | haiku). */
+  claude_model?: string;
   price_in_per_m: number | null;
   price_cached_in_per_m: number | null;
   price_out_per_m: number | null;
@@ -315,6 +322,10 @@ export interface StatePatchEvent extends BaseEvent {
   rejected?: { op: unknown; error: string }[];
   /** Set when the extractor reply could not be parsed or the call failed (state unchanged). */
   error?: string;
+  /** Updates on a missing id that were coerced into adds (nothing silently dropped). */
+  coerced?: string[];
+  /** The extractor was re-asked once after hard validation errors. */
+  retried?: boolean;
   /** Estimated tokens of all appended deltas after this patch. */
   delta_tokens: number;
   deltas: number;
@@ -491,6 +502,7 @@ export interface ReplayRunRequest {
   forced_delegation?: boolean;
   cache?: CacheState;
   mock?: boolean;
+  provider?: ProviderName;
 }
 export interface ReplaysResponse {
   scenarios: ReplayScenarioSummary[];
