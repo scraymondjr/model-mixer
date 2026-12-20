@@ -70,6 +70,9 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
       if (req.response_format) body.response_format = req.response_format;
       if (req.max_tokens != null) body.max_tokens = req.max_tokens;
       if (req.temperature != null) body.temperature = req.temperature;
+      // Anthropic models only cache when asked; other providers cache implicitly.
+      if (req.model.startsWith("anthropic/") || req.model.startsWith("~anthropic/"))
+        body.cache_control = { type: "ephemeral" };
 
       const start = performance.now();
       let res: Response;
