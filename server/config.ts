@@ -7,6 +7,9 @@ export const ROOT = resolve(import.meta.dirname, "..");
 /** Overridable (SESSIONS_DIR env) so tests never touch data/. */
 export const sessionsDir = () => process.env.SESSIONS_DIR ?? resolve(ROOT, "data", "sessions");
 
+/** Replay output root. Overridable (REPLAYS_DIR env) so tests never touch data/replays. */
+export const replaysDir = () => process.env.REPLAYS_DIR ?? resolve(ROOT, "data", "replays");
+
 const DEFAULTS: Pick<Defaults, "window_turns" | "summary_target_tokens" | "state_compact_delta_tokens" | "blackboard_update"> = {
   window_turns: 2,
   summary_target_tokens: 500,
@@ -21,6 +24,8 @@ export function loadConfig(): ModelsConfig {
   // MMCL_DEFAULTS (JSON object) overrides defaults per process, e.g. a low compaction threshold in tests.
   const override = process.env.MMCL_DEFAULTS ? (JSON.parse(process.env.MMCL_DEFAULTS) as Partial<Defaults>) : {};
   cfg.defaults = { ...DEFAULTS, ...cfg.defaults, ...override };
+  // MMCL_FORCE_MOCK=1 (set by `replay --mock`) routes every slot to the offline mock provider.
+  if (process.env.MMCL_FORCE_MOCK === "1") for (const n of SLOT_NAMES) cfg.slots[n].provider = "mock";
   return cfg;
 }
 

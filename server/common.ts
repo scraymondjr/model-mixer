@@ -4,7 +4,7 @@ import { getProvider } from "./providers/index.js";
 import { redact } from "./providers/openrouter.js";
 import { logEvent } from "./sessions.js";
 import type {
-  CallEvent, ChatMessage, ChatRequest, ChatResult, Session, SlotName, ToolDef, TurnSummaryEvent,
+  CacheState, CallEvent, ChatMessage, ChatRequest, ChatResult, Session, SlotName, ToolDef, TurnSummaryEvent,
 } from "../shared/types.js";
 
 export const BASE_SYSTEM =
@@ -15,6 +15,17 @@ export class HttpError extends Error {
     super(message);
   }
 }
+
+/**
+ * Cache-state label for turn_summary. Normally derived from the responder's cached tokens; the replay
+ * runner pins it ("cold" for cold runs, "post_ttl" after an idle gap beyond the cache TTL).
+ */
+let cacheStateLabel: CacheState | null = null;
+export const setCacheStateLabel = (l: CacheState | null): void => {
+  cacheStateLabel = l;
+};
+export const cacheStateFor = (cachedTokens: number): CacheState =>
+  cacheStateLabel ?? (cachedTokens > 0 ? "warm" : "cold");
 
 export const round = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -50,7 +61,7 @@ export function turnSummary(
     cached_input_tokens: stats.cached,
     cached_pct: stats.input > 0 ? round(stats.cached / stats.input) : 0,
     cost_usd: stats.anyCost ? stats.cost : null,
-    cache_state: responderCached > 0 ? "warm" : "cold",
+    cache_state: cacheStateFor(responderCached),
   };
 }
 

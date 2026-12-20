@@ -1,6 +1,6 @@
 // Thin HTTP client. No business logic: every call maps 1:1 to a server endpoint.
 import type {
-  ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, Mode, TraceEvent, TurnResponse,
+  ConfigResponse, ReplayRunRequest, ReplaysResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, Mode, TraceEvent, TurnResponse,
 } from "../shared/types";
 
 async function j<T>(res: Response): Promise<T> {
@@ -29,5 +29,7 @@ export const api = {
   addAttachment: (id: string, name: string, text: string) =>
     post(`/api/sessions/${id}/attachments`, { name, text }).then(j<{ name: string; chars: number }>),
   events: (id: string) => fetch(`/api/sessions/${id}/events`).then(j<TraceEvent[]>),
+  replays: () => fetch("/api/replays").then(j<ReplaysResponse>),
+  runReplay: (req: ReplayRunRequest) => post("/api/replays/run", req).then(j<ReplaysResponse>),
   exportUrl: (id: string) => `/api/sessions/${id}/export`,
 };

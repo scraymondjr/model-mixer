@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { api } from "./api";
 import { Inspector } from "./Inspector";
+import { Scoreboard } from "./Scoreboard";
+import { navigate, useView } from "./route";
 import type {
   ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent, Mode,
 } from "../shared/types";
@@ -22,6 +24,7 @@ const modeLabel = (mode: number, forced?: boolean) => {
 };
 
 export function App() {
+  const view = useView();
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
@@ -179,14 +182,28 @@ export function App() {
       : "bg-indigo-50 text-indigo-700 ring-indigo-300";
 
   return (
-    <div className="flex h-screen min-w-0 flex-col overflow-hidden" ref={(el) => { if (el && !booted.current) { booted.current = true; void bootstrap(); } }}>
+    <div className="flex h-screen min-w-0 flex-col overflow-hidden" ref={(el) => { if (el && view === "chat" && !booted.current) { booted.current = true; void bootstrap(); } }}>
       <header className="shrink-0 border-b border-zinc-200 bg-white px-4 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="text-sm font-semibold tracking-tight text-zinc-900">Model Mixer</h1>
-          <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${modeTone}`}>
-            {session ? modeLabel(session.mode, session.forced_delegation) : "no session"}
-          </span>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <nav className="flex shrink-0 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5" aria-label="View">
+            {(["chat", "scoreboard"] as const).map((v) => (
+              <button
+                key={v}
+                aria-current={view === v ? "page" : undefined}
+                className={`h-6 rounded px-2.5 text-xs font-medium transition-colors ${view === v ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-800"}`}
+                onClick={() => navigate(v)}
+              >
+                {v === "chat" ? "Chat" : "Scoreboard"}
+              </button>
+            ))}
+          </nav>
+          {view === "chat" && (
+            <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${modeTone}`}>
+              {session ? modeLabel(session.mode, session.forced_delegation) : "no session"}
+            </span>
+          )}
+          {view === "chat" && <div className="flex min-w-0 flex-1 items-center gap-2">
             <label className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-zinc-500">
               Session
               <select className={`${field} min-w-0 flex-1 truncate`} value={session?.id ?? ""} onChange={(e) => void openSession(e.target.value)}>
@@ -224,9 +241,9 @@ export function App() {
                 Rename
               </button>
             )}
-          </div>
+          </div>}
         </div>
-        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 text-xs text-zinc-500">
+        {view === "chat" && <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 text-xs text-zinc-500">
           <label className="flex items-center gap-1.5" title="Mode used by New session and scenario starts">
             Mode
             <select className={field} value={modeChoice} onChange={(e) => setModeChoice(e.target.value as ModeChoice)}>
@@ -255,10 +272,10 @@ export function App() {
           >
             Switch this session
           </button>
-        </div>
+        </div>}
       </header>
 
-      <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      {view === "scoreboard" ? <Scoreboard /> : <main className="grid min-h-0 flex-1 grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <section className="flex min-h-0 min-w-0 flex-col bg-zinc-50">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-4 py-4">
             {session?.transcript.length === 0 && <p className="text-sm text-zinc-500">Send a message to start.</p>}
@@ -409,7 +426,7 @@ export function App() {
         </section>
 
         {session ? <Inspector id={session.id} session={session} events={events} totals={totals} windowTurns={config?.defaults.window_turns ?? 2} /> : <aside className="border-l border-zinc-200 bg-white" />}
-      </main>
+      </main>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // Mode 1 (orchestrator + scoped brief) and Mode 1-forced. Headless; see SPEC section 6.
 import { SLOT_NAMES, effectiveModel, loadConfig, providerAvailable } from "./config.js";
-import { BASE_SYSTEM, HttpError, callModel, newStats, round, withAttachments } from "./common.js";
+import { BASE_SYSTEM, HttpError, cacheStateFor, callModel, newStats, round, withAttachments } from "./common.js";
 import { logEvent, saveSession } from "./sessions.js";
 import type {
   AskModelArgs, ChatMessage, Session, SlotName, ToolCall, ToolDef, TurnResponse, TurnSummaryEvent,
@@ -236,7 +236,7 @@ export async function runMode1Turn(
     cached_input_tokens: stats.cached,
     cached_pct: stats.input > 0 ? round(stats.cached / stats.input) : 0,
     cost_usd: stats.anyCost ? stats.cost : null,
-    cache_state: (stats.firstCached ?? 0) > 0 ? "warm" : "cold",
+    cache_state: cacheStateFor(stats.firstCached ?? 0),
     delegated,
     forced_delegation: forced,
     delegations,

@@ -1,6 +1,6 @@
 // Turn execution. All mode/provider/trace logic lives here (headless), never in the UI.
 import { SLOT_NAMES, effectiveModel, loadConfig, providerAvailable } from "./config.js";
-import { BASE_SYSTEM, HttpError, callModel, newStats, round, withAttachments } from "./common.js";
+import { BASE_SYSTEM, HttpError, cacheStateFor, callModel, newStats, round, withAttachments } from "./common.js";
 import { runMode1Turn } from "./mode1.js";
 import { runMode2Turn } from "./mode2.js";
 import { runMode3Turn } from "./mode3.js";
@@ -71,7 +71,7 @@ export async function runTurn(
     cached_input_tokens: u.cached_input_tokens,
     cached_pct: round(cachedPct),
     cost_usd: u.cost_usd,
-    cache_state: u.cached_input_tokens > 0 ? "warm" : "cold",
+    cache_state: cacheStateFor(u.cached_input_tokens),
   };
   logEvent(summary);
   return { turn, reply, summary: { ts: new Date().toISOString(), ...summary } };

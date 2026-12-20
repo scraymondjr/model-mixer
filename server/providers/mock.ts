@@ -112,11 +112,29 @@ function mockNeedContext(req: ChatRequest): string | null {
   return null;
 }
 
+// ---- Replay controls (module-level so the replay runner can steer the shared mock provider) ----
+/** model -> previously seen message-key sequences (in-memory; resets on restart or resetMockCache()). */
+const seen = new Map<string, string[][]>();
+let cacheMode: "cold" | "warm" | "post_ttl" = "warm";
+let fastMode = false;
+
+/** "cold": never report cached tokens. "warm" / "post_ttl": normal prefix cache (post_ttl expires it via resetMockCache()). */
+export function setMockCacheMode(m: "cold" | "warm" | "post_ttl"): void {
+  cacheMode = m;
+}
+export const getMockCacheMode = () => cacheMode;
+/** Forget every cached prefix (a cache TTL expiring, or a fresh start). */
+export function resetMockCache(): void {
+  seen.clear();
+}
+/** Fast mode: no real sleeping; latency_ms / ttft_ms are still simulated from the same formula. */
+export function setMockFastMode(on: boolean): void {
+  fastMode = on;
+}
+export const isMockFastMode = () => fastMode;
+
 /** Offline provider: deterministic replies, simulated prefix caching per model. */
 export function createMockProvider(): Provider {
-  // model -> previously seen message-key sequences (in-memory; resets on restart)
-  const seen = new Map<string, string[][]>();
-
   return {
     name: "mock",
     async chat(req: ChatRequest, onToken) {
@@ -132,8 +150,11 @@ export function createMockProvider(): Provider {
         while (n < prev.length && n < keys.length - 1 && prev[n] === keys[n]) n++;
         best = Math.max(best, n);
       }
-      history.push(keys);
-      seen.set(req.model, history);
+      if (cacheMode === "cold") best = 0; // cold: every call is a first call on its prefix
+      else {
+        history.push(keys);
+        seen.set(req.model, history);
+      }
 
       const perMsg = req.messages.map(msgTokens);
       if (toolsKey && perMsg.length) perMsg[0]! += est(toolsKey); // tool definitions sit in the prefix
@@ -167,14 +188,23 @@ export function createMockProvider(): Provider {
 
       // Simulated timing: cached prefixes are faster; output streams ~ 4ms/token.
       const ttft = 40 + Math.round(((inputTokens - cachedTokens) / 100) * 3);
-      await sleep(ttft);
-      const firstTokenAt = performance.now();
       const words = text ? text.split(/(\s+)/) : [];
-      for (const w of words) {
-        onToken?.(w);
-        await sleep(2);
+      let ttftMs: number;
+      let latency: number;
+      if (fastMode) {
+        for (const w of words) onToken?.(w);
+        ttftMs = ttft;
+        latency = ttft + 2 * words.length;
+      } else {
+        await sleep(ttft);
+        const firstTokenAt = performance.now();
+        for (const w of words) {
+          onToken?.(w);
+          await sleep(2);
+        }
+        ttftMs = Math.round(firstTokenAt - start);
+        latency = Math.round(performance.now() - start);
       }
-      const latency = Math.round(performance.now() - start);
 
       const result: ChatResult = {
         text,
@@ -187,7 +217,7 @@ export function createMockProvider(): Provider {
           cache_reported: true,
         },
         latency_ms: latency,
-        ttft_ms: Math.round(firstTokenAt - start),
+        ttft_ms: ttftMs,
         raw_request: { model: req.model, messages: req.messages, ...(req.tools ? { tools: req.tools } : {}) },
         raw_response: { mock: true, text, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) },
       };

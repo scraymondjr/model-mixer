@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { sessionsDir } from "./config.js";
@@ -41,6 +41,13 @@ export function loadSession(id: string): Session | null {
 
 export function saveSession(s: Session): void {
   writeFileSync(statePath(s.id), JSON.stringify(s, null, 2));
+}
+
+/** Remove a session's state + trace files (used by the replay runner after copying its trace). */
+export function deleteSession(id: string): void {
+  if (!validId(id)) return;
+  rmSync(statePath(id), { force: true });
+  rmSync(jsonlPath(id), { force: true });
 }
 
 export function listSessions(): SessionListItem[] {

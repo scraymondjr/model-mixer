@@ -340,8 +340,24 @@ export interface SummaryUpdateEvent extends BaseEvent {
   /** The summarizer output exceeded summary_target_tokens and was cut by the harness. */
   trimmed: boolean;
 }
+/** Replay runner only: an idle gap beyond the cache TTL (Scenario D turn 29) was crossed. */
+export interface IdleGapEvent extends BaseEvent {
+  event: "idle_gap";
+  /** Visible turns completed before the gap. */
+  turn: number;
+  /** Scenario marker number (e.g. 29). */
+  marker: number;
+  /** Slot whose cache_ttl_s the gap exceeds (the next scripted slot). */
+  slot: SlotName | null;
+  cache_ttl_s: number;
+  /** true: mock cache was cleared instantly; false: the runner really waited. */
+  simulated: boolean;
+  waited_ms: number;
+  /** Cache state label applied to every later turn. */
+  cache_state: "post_ttl";
+}
 export type TraceEvent =
-  | UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent
+  | IdleGapEvent | UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent
   | StatePatchEvent | StateCompactEvent | SummaryUpdateEvent;
 
 // ---- HTTP API payloads ----
@@ -416,4 +432,66 @@ export interface SessionTotals {
   calls_per_visible_turn: number;
   /** Sum of per-call latency_ms (hops run sequentially). */
   wall_time_ms: number;
+}
+
+// ---- Replay runner + scoreboard (SPEC sections 9, 10a) ----
+export type CacheState = "cold" | "warm" | "post_ttl";
+/** "1-forced" = Mode 1 with forced delegation. */
+export type ReplayMode = "0" | "1" | "1-forced" | "2" | "3";
+export interface CheckpointResult {
+  id: string;
+  description: string;
+  passed: boolean;
+  turns: number[];
+}
+export interface ReplayModeSummary {
+  mode: ReplayMode;
+  scenario: Scenario["id"];
+  cache_state: CacheState;
+  mock: boolean;
+  run_at: string;
+  /** Model id per slot used in this run. */
+  models: Record<SlotName, string>;
+  visible_turns: number;
+  total_calls: number;
+  calls_per_visible_turn: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  cached_pct: number;
+  median_latency_ms: number;
+  p90_latency_ms: number;
+  /** Actual dollars from the trace (0 for mock). */
+  total_cost_usd: number;
+  /** Reference estimate at cached per-M rates, all calls counted. Meaningful for mock runs too. */
+  est_cost_usd: number;
+  /** Percent of Mode 0 cost (100 = same). Actual cost when Mode 0's is > 0, else the estimate. null without a Mode 0 run. */
+  cost_vs_mode0_pct: number | null;
+  est_cost_vs_mode0_pct: number | null;
+  input_tokens_vs_mode0_pct: number | null;
+  /** Mode 1 / 1-forced only: fraction of visible turns with delegated: true. */
+  delegation_rate: number | null;
+  checkpoints_passed: number;
+  checkpoints_total: number;
+  cost_per_passed_checkpoint: number | null;
+  est_cost_per_passed_checkpoint: number | null;
+  trace_file: string;
+}
+export interface ReplayScenarioSummary {
+  scenario: Scenario["id"];
+  title: string;
+  cache_state: CacheState;
+  mock: boolean;
+  run_at: string;
+  modes: ReplayModeSummary[];
+}
+export interface ReplayRunRequest {
+  scenario?: Scenario["id"] | "all";
+  modes?: string[];
+  forced_delegation?: boolean;
+  cache?: CacheState;
+  mock?: boolean;
+}
+export interface ReplaysResponse {
+  scenarios: ReplayScenarioSummary[];
 }

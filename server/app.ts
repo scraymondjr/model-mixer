@@ -5,8 +5,9 @@ import { ROOT, SLOT_NAMES, loadConfig, providerAvailable } from "./config.js";
 import { createSession, listSessions, loadSession, logEvent, readEvents, readRawJsonl, saveSession, setSessionName, validId } from "./sessions.js";
 import { HttpError, runTurn } from "./turns.js";
 import { computeTotals } from "./totals.js";
+import { optionsFromRequest, readReplaySummaries, readReplaySummary, runReplay } from "./replay.js";
 import { SCENARIOS, getScenario, nextHint, scenarioIds } from "./scenarios.js";
-import type { ConfigResponse, Mode, Session, TurnRequest } from "../shared/types.js";
+import type { ConfigResponse, Mode, ReplayRunRequest, ReplaysResponse, Session, TurnRequest } from "../shared/types.js";
 
 export const app = new Hono();
 
@@ -163,6 +164,23 @@ app.get("/api/sessions/:id/export", (c) => {
     "Content-Type": "application/x-ndjson",
     "Content-Disposition": `attachment; filename="${id}.jsonl"`,
   });
+});
+
+// ---- Scoreboard (replay summaries under data/replays/) ----
+app.get("/api/replays", (c) => c.json({ scenarios: readReplaySummaries() } satisfies ReplaysResponse));
+
+// Registered before /:scenario so "run" is never read as a scenario id.
+app.post("/api/replays/run", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as ReplayRunRequest | null;
+  if (body === null || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "invalid JSON body");
+  await runReplay(optionsFromRequest(body));
+  return c.json({ scenarios: readReplaySummaries() } satisfies ReplaysResponse);
+});
+
+app.get("/api/replays/:scenario", (c) => {
+  const sc = readReplaySummary(c.req.param("scenario").toUpperCase());
+  if (!sc) throw new HttpError(404, "no replay for that scenario");
+  return c.json(sc);
 });
 
 // Serve the built UI when present (npm run build && npm start).
