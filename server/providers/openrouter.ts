@@ -3,6 +3,11 @@ import type { Prices, Provider } from "./types.js";
 
 const URL = "https://openrouter.ai/api/v1/chat/completions";
 
+function defaultMaxTokens(): number {
+  const n = Number(process.env.MMCL_MAX_TOKENS);
+  return Number.isInteger(n) && n > 0 ? n : 4096;
+}
+
 export function computeCost(
   prices: Prices | undefined,
   input: number,
@@ -68,7 +73,8 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
       if (stream) body.stream_options = { include_usage: true };
       if (req.tools) body.tools = req.tools;
       if (req.response_format) body.response_format = req.response_format;
-      if (req.max_tokens != null) body.max_tokens = req.max_tokens;
+      // Without a cap OpenRouter reserves the model's full max completion against the key limit (402s).
+      body.max_tokens = req.max_tokens ?? defaultMaxTokens();
       if (req.temperature != null) body.temperature = req.temperature;
       // Anthropic models only cache when asked; other providers cache implicitly.
       if (req.model.startsWith("anthropic/") || req.model.startsWith("~anthropic/"))
