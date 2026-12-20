@@ -1,0 +1,58 @@
+# Model Mixer — Design Log
+
+Living record of **Accepted**, **In-Progress / Open**, and **Rejected / Deferred** design decisions, updated as real benchmark data comes in.
+
+---
+
+## Accepted
+
+- **Standalone headless core engine (`server/`), thin UI (`src/`):** Keep all session, context-scoping, routing, trace logging, and replay logic in the headless server. Treat the web UI (and any future Project Workspace) as an application built *on top of* Model Mixer, not the core itself.
+- **Zero React `useEffect` (hard-enforced via AST linter):** Enforced by `scripts/lint.mjs` on `npm run lint`, `npm test`, and `npm run build` rather than via a soft prompt/skill rule.
+- **Three core scoped-context modes benchmarked against Mode 0 (full history):**
+  - **Mode 1:** Orchestrator + scoped `ask_model` brief (`verbatim_constraints`, delegation cap 2/turn, `need_context` loop-back, plus `1-forced` control).
+  - **Mode 2:** Patch-only Blackboard (`add` / `update` / `tombstone` with `source_turn`, frozen base snapshot + appended deltas for prefix cache stability, verbatim artifact binding).
+  - **Mode 3:** Rolling Summary (`<= 500` tokens) + active window (`K = 2` turns).
+- **Tiered model mixing as a core goal:** Combine **Small/Fast** (Haiku, Muse, Inkling 2 Small, Gemma 4, Flash-Lite), **Mid/Workhorse** (Sonnet, DeepSeek), and **Frontier** (Opus, GPT-4.1) across slots to optimize quality-adjusted cost and wall-clock speed (`tok/s`).
+- **Multi-subscription provider mixing (`claude-cli` + OpenCode Go + OpenRouter):** Each slot in `config/models.json` can bind to its own provider (`mock`, `openrouter`, `claude-cli`, and upcoming `opencode`) so cross-provider mixes can run at `$0` incremental API cost.
+- **Explicit Anthropic prompt caching on OpenRouter (`6dd5a23`) & safe `max_tokens` default (`7a8add7`):** Anthropic models via OpenRouter/Bedrock require top-level `cache_control: { type: "ephemeral" }` to cache; defaulting `max_tokens: 4096` avoids 64k output reservations triggering HTTP 402 on capped keys.
+- **Strict JSON schema + verbatim artifact binding for Mode 2 (`26c7cd3`):** Schema enforcement via `--json-schema` eliminated syntax errors (`0` rejected/retried ops), and binding real session attachment contents after deltas eliminated hallucinated APIs on Turn 7.
+
+---
+
+## In-Progress / Open
+
+- **Mode 2 semantic omission by cheap extractors (HIGH PRIORITY):** Even with 100% JSON schema compliance, `haiku` emitted a valid empty patch (`ops: []`) on Scenario A Turn 3, silently dropping Opus's root-cause discovery (`unawaited process(job)`) and causing Turn 5 & Turn 7 to fail (`3/5`). Open options to test:
+  1. Promote extractor to `mid` tier (`sonnet` / `deepseek`) or use an explicit turn-delta completeness check.
+  2. Have the responder itself emit `update_state` tool patches (`blackboard_update: "tool"`, already anticipated in `SPEC.md`) instead of a separate cheap extractor hop.
+- **Verbatim artifact binding for Mode 3 (Rolling Summary):** Mode 3 hit `5/5` on both OpenRouter (`−5.5%`) and Claude Max (`−22.7%`), but on Turn 7 Opus noted it didn't have `worker.ts` verbatim and reconstructed it from discussion. Adding Mode 2's verbatim artifact binding to Mode 3 is a clean, low-cost reliability upgrade.
+- **OpenCode Go provider (`$OPENCODE_API_KEY`):** Wire `opencode` provider so slots can mix `DeepSeek` / `Muse` / `Inkling 2 Small` with `claude-cli` `Opus` in the same session, and verify whether OpenCode reports `cached_tokens`.
+- **Long-session post-TTL live test (Scenario D, 48 turns):** Mock runs showed Mode 2 beating Mode 0 by `28.9%` (`71.1%` cost) on Scenario D `post_ttl`. Still needs a live run once Mode 2's semantic omission is fixed.
+- **Scoreboard metric addition (inspired by `lein-goedbloed/claude-orchestration-setup`):** Add **`re-reads per written token`** (`input_tokens / output_tokens`) to `/scoreboard`, and explore a dedicated cheap `searcher` role (reads noisy files, returns compact conclusions).
+- **Project Workspace application (post-core):** Top-level Chief of Staff chat + left sidebar of Projects (each with `CHARTER.md` + LLM-wiki context + optional Tracks for multi-track projects like `shrincs.review` + bounded-context milestone sessions). Keep UX human-driven (never a decision inbox/queue).
+
+---
+
+## Rejected / Deferred
+
+- **Single MCP plugin replacing Modes 2 & 3 inside Claude Code / Cursor (REJECTED as a universal architecture):** Existing harnesses own their own main conversation loop and prompt cache. An MCP plugin can only implement **Mode 1 (`ask_model`)**; Modes 2 and 3 require owning the main loop (custom harness or Model Mixer's headless server).
+- **Full dynamic personal eval platform right now (DEFERRED — premature abstraction):** Building a general auto-curated personal eval framework before running real-model shootouts and accumulating real daily traces risks building a meta-tool in a vacuum. Start with 10–15 frozen real tasks + pass/fail checks once the core modes are proven.
+- **Building UI flare / full Grok Bot clone before proving core thesis on real models (DEFERRED):** Prove which scoped-context mode actually beats well-cached single-model Mode 0 on real models first, then invest in the daily-driver surface.
+- **`google/gemini-2.5-flash` on OpenRouter (RETIRED upstream):** Returns 404 (no endpoints) on OpenRouter as of Dec 2026; replaced by `google/gemini-2.5-flash-lite` or OpenCode Go / Haiku slots.
+
+---
+
+## Live Benchmark Log (Verified)
+
+### Run 1 — OpenRouter (`Sonnet 4.5` · `GPT-4.1` · `Gemini 2.5 Flash-Lite`) · Scenario A (warm)
+- **Mode 0:** `$0.0611` (baseline), `33.9%` cache, `6.99s` med latency, `3/5` CPs
+- **Mode 1:** `$0.0700` (`+14.7%`), `84.0%` cache, `6.13s`, `5/5` CPs (`14%` delegation)
+- **Mode 1-forced:** `$0.1236` (`+102.5%`), `70.5%` cache, `9.94s`, `5/5` CPs
+- **Mode 2:** `$0.0495` (`−18.9%`), `0%` cache, `6.31s`, `1/5` CPs *(cheap extractor syntax + empty artifact bugs)*
+- **Mode 3:** `$0.0577` (`−5.5%`), `0%` cache, `5.85s`, `5/5` CPs
+
+### Run 2 — Claude Max via `claude-cli` (`Sonnet` · `Opus` · `Haiku`) · Scenario A (warm, `$0` billed)
+- **Mode 0:** `$0.3023` equiv list (baseline), `0.0%` cache, `11.3s`, `4/5` auto / `5/5` spot-checked CPs
+- **Mode 1:** `$0.2221` (`−26.5%`), `57.6%` cache, `10.0s`, `5/5` CPs *(`0%` delegation — ran as single-model Sonnet)*
+- **Mode 1-forced:** `$0.6861` (`+126.9%`), `51.0%` cache, `24.6s`, `5/5` CPs
+- **Mode 2:** `$0.2292` (`−24.2%`), `18.3%` cache, `16.3s`, `3/5` CPs *(0 schema errors + verbatim `worker.ts`, but Haiku emitted `ops: []` on T3)*
+- **Mode 3:** `$0.2338` (`−22.7%`), `2.3%` cache, `13.6s`, `5/5` CPs *(cleanest apples-to-apples winner)*
