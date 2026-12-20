@@ -33,10 +33,10 @@ app.get("/api/config", (c) => {
 
 app.get("/api/sessions", (c) => c.json(listSessions()));
 
-/** Parse { mode, forced_delegation } for session creation / mode switch (modes 0 and 1 in C3). */
+/** Parse { mode, forced_delegation } for session creation / mode switch (modes 0-3). */
 function parseMode(body: { mode?: unknown; forced_delegation?: unknown }, fallback: number): { mode: Mode; forced: boolean } {
   const mode = body.mode ?? fallback;
-  if (mode !== 0 && mode !== 1) throw new HttpError(400, "mode must be 0 or 1 (modes 2-3 arrive in C4-C5)");
+  if (mode !== 0 && mode !== 1 && mode !== 2 && mode !== 3) throw new HttpError(400, "mode must be 0, 1, 2 or 3");
   if (body.forced_delegation !== undefined && typeof body.forced_delegation !== "boolean")
     throw new HttpError(400, "forced_delegation must be a boolean");
   if (body.forced_delegation === true && mode !== 1) throw new HttpError(400, "forced_delegation requires mode 1");
@@ -60,6 +60,23 @@ app.get("/api/scenarios/:id", (c) => {
   return c.json(sc);
 });
 
+/**
+ * Per-session serialization of mutating requests: a turn (incl. its Mode 2 patch / Mode 3 summary
+ * refresh) finishes and persists before the next turn, mode switch or attachment change on the same
+ * session starts, and each request re-loads the session from disk inside the lock.
+ */
+const locks = new Map<string, Promise<unknown>>();
+function serialized<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(id) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  locks.set(id, tail);
+  void tail.then(() => {
+    if (locks.get(id) === tail) locks.delete(id);
+  });
+  return run;
+}
+
 function need(id: string): Session {
   if (!validId(id)) throw new HttpError(400, "bad session id");
   const s = loadSession(id);
@@ -72,54 +89,65 @@ app.get("/api/sessions/:id/summary", (c) => c.json(computeTotals(readEvents(need
 app.get("/api/sessions/:id/hint", (c) => c.json(nextHint(need(c.req.param("id")))));
 
 app.patch("/api/sessions/:id", async (c) => {
-  const s = need(c.req.param("id"));
+  need(c.req.param("id"));
   const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
   if (!body || typeof body.name !== "string") throw new HttpError(400, "name (string) is required");
   const name = body.name.trim();
   if (!name) throw new HttpError(400, "name must not be blank");
   if (name.length > 120) throw new HttpError(400, "name too long (max 120 chars)");
-  if (name !== s.name) setSessionName(s, name, "rename");
-  return c.json(s);
+  return serialized(c.req.param("id"), async () => {
+    const s = need(c.req.param("id"));
+    if (name !== s.name) setSessionName(s, name, "rename");
+    return c.json(s);
+  });
 });
 
 app.post("/api/sessions/:id/turns", async (c) => {
-  const s = need(c.req.param("id"));
+  need(c.req.param("id"));
   const body = (await c.req.json().catch(() => null)) as TurnRequest | null;
   if (!body) throw new HttpError(400, "invalid JSON body");
-  return c.json(await runTurn(s, body));
+  return serialized(c.req.param("id"), async () => c.json(await runTurn(need(c.req.param("id")), body)));
 });
 
 app.post("/api/sessions/:id/mode", async (c) => {
-  const s = need(c.req.param("id"));
+  need(c.req.param("id"));
   const body = (await c.req.json().catch(() => ({}))) as { mode?: unknown; forced_delegation?: unknown };
   if (body.mode === undefined) throw new HttpError(400, "mode is required");
-  const { mode, forced } = parseMode(body, s.mode);
-  const from = s.mode;
-  const forcedFrom = Boolean(s.forced_delegation);
-  s.mode = mode;
-  s.forced_delegation = forced;
-  saveSession(s);
-  logEvent({
-    session: s.id,
-    event: "mode_switch",
-    turn: s.transcript.length,
-    from,
-    to: s.mode,
-    forced_from: forcedFrom,
-    forced_to: forced,
+  return serialized(c.req.param("id"), async () => {
+    const s = need(c.req.param("id"));
+    const { mode, forced } = parseMode(body, s.mode);
+    const from = s.mode;
+    const forcedFrom = Boolean(s.forced_delegation);
+    s.mode = mode;
+    s.forced_delegation = forced;
+    saveSession(s);
+    logEvent({
+      session: s.id,
+      event: "mode_switch",
+      turn: s.transcript.length,
+      from,
+      to: s.mode,
+      forced_from: forcedFrom,
+      forced_to: forced,
+    });
+    return c.json(s);
   });
-  return c.json(s);
 });
 
 app.post("/api/sessions/:id/attachments", async (c) => {
-  const s = need(c.req.param("id"));
+  need(c.req.param("id"));
   const body = (await c.req.json().catch(() => ({}))) as { name?: string; text?: string };
   if (!body.name || typeof body.text !== "string") throw new HttpError(400, "name and text are required");
   if (body.name.length > 120 || /[\\/\0]/.test(body.name)) throw new HttpError(400, "bad attachment name");
   if (body.text.length > 400_000) throw new HttpError(400, "attachment too large (max 400000 chars)");
-  s.attachments[body.name] = body.text;
-  saveSession(s);
-  return c.json({ name: body.name, chars: body.text.length }, 201);
+  const name = body.name;
+  const text = body.text;
+  return serialized(c.req.param("id"), async () => {
+    const s = need(c.req.param("id"));
+    s.attachments[name] = text;
+    saveSession(s);
+    return c.json({ name, chars: text.length }, 201);
+  });
 });
 
 app.get("/api/sessions/:id/events", (c) => {

@@ -241,13 +241,13 @@ test("session API exposes mode + forced_delegation; invalid modes rejected", asy
   assert.deepEqual([item.mode, item.forced_delegation, item.scenario], [1, true, "B"]);
   assert.equal(list.find((x) => x.id === c.id)!.forced_delegation, false);
 
-  for (const bad of [{ mode: 2 }, { mode: 3 }, { mode: "1" }, { mode: 0, forced_delegation: true }, { mode: 1, forced_delegation: "yes" }])
+  for (const bad of [{ mode: 4 }, { mode: "2" }, { mode: "1" }, { mode: 2, forced_delegation: true }, { mode: 0, forced_delegation: true }, { mode: 1, forced_delegation: "yes" }])
     assert.equal((await post("/api/sessions", bad)).status, 400, JSON.stringify(bad));
 
   const sw = await post(`/api/sessions/${c.id}/mode`, { mode: 1, forced_delegation: true });
   assert.equal(sw.status, 200);
   assert.deepEqual(((await sw.json()) as Session).forced_delegation, true);
-  assert.equal((await post(`/api/sessions/${c.id}/mode`, { mode: 2 })).status, 400);
+  assert.equal((await post(`/api/sessions/${c.id}/mode`, { mode: 4 })).status, 400);
   assert.equal((await post(`/api/sessions/${c.id}/mode`, {})).status, 400);
   const ms = (await events(c.id)).find((e) => e.event === "mode_switch");
   assert.ok(ms && ms.event === "mode_switch" && ms.from === 0 && ms.to === 1 && ms.forced_to === true);

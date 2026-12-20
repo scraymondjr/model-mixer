@@ -1,9 +1,11 @@
-// Shared helpers for turn execution (headless; used by Mode 0 and Mode 1).
+// Shared helpers for turn execution (headless; used by Modes 0-3).
 import { effectiveModel, loadConfig } from "./config.js";
 import { getProvider } from "./providers/index.js";
 import { redact } from "./providers/openrouter.js";
 import { logEvent } from "./sessions.js";
-import type { CallEvent, ChatMessage, ChatResult, Session, SlotName, ToolDef } from "../shared/types.js";
+import type {
+  CallEvent, ChatMessage, ChatRequest, ChatResult, Session, SlotName, ToolDef, TurnSummaryEvent,
+} from "../shared/types.js";
 
 export const BASE_SYSTEM =
   "You are a helpful assistant in a multi-model testbench. Answer the user's current message clearly and concisely.";
@@ -15,6 +17,42 @@ export class HttpError extends Error {
 }
 
 export const round = (n: number) => Math.round(n * 1000) / 1000;
+
+/** Approximate token count used for budgets (compaction threshold, summary cap): ceil(chars / 4). */
+export const estTokens = (text: string) => Math.ceil(text.length / 4);
+
+/** Visible turn number of the turn about to run (1-based). */
+export const nextTurnNumber = (s: Session) => s.transcript.filter((t) => t.role === "user").length + 1;
+
+/** Log a per-turn model switch (same mode, different model than the previous reply), as in Mode 0. */
+export function logModelSwitch(s: Session, turn: number, model: string): void {
+  const prevModel = [...s.transcript].reverse().find((t) => t.role === "assistant")?.model;
+  if (prevModel && prevModel !== model)
+    logEvent({ session: s.id, event: "mode_switch", turn, from: s.mode, to: s.mode, model_from: prevModel, model_to: model });
+}
+
+/** turn_summary over every call of the turn; cache_state follows the visible responder call. */
+export function turnSummary(
+  s: Session,
+  turn: number,
+  visibleSlot: SlotName,
+  stats: TurnStats,
+  responderCached: number,
+): Omit<TurnSummaryEvent, "ts"> {
+  return {
+    session: s.id,
+    event: "turn_summary",
+    turn,
+    mode: s.mode,
+    visible_slot: visibleSlot,
+    calls: stats.calls,
+    input_tokens: stats.input,
+    cached_input_tokens: stats.cached,
+    cached_pct: stats.input > 0 ? round(stats.cached / stats.input) : 0,
+    cost_usd: stats.anyCost ? stats.cost : null,
+    cache_state: responderCached > 0 ? "warm" : "cold",
+  };
+}
 
 export function withAttachments(s: Session, text: string, names?: string[]): string {
   if (!names?.length) return text;
@@ -34,7 +72,11 @@ export interface TurnStats {
 export const newStats = (): TurnStats => ({ calls: 0, input: 0, cached: 0, cost: 0, anyCost: false, firstCached: null });
 
 type CallExtras = Partial<
-  Pick<CallEvent, "hop" | "delegation_index" | "tool_call_id" | "ask_model_args" | "slot_overridden_from" | "need_context" | "skipped_files">
+  Pick<
+    CallEvent,
+    | "hop" | "delegation_index" | "tool_call_id" | "ask_model_args" | "slot_overridden_from" | "need_context" | "skipped_files"
+    | "state_snapshot" | "state_after" | "summary_text" | "summary_covers_through_turn" | "window"
+  >
 >;
 
 /** One model call: send, log a "call" event with the exact request messages, accumulate stats. */
@@ -47,6 +89,9 @@ export async function callModel(
     slot: SlotName;
     messages: ChatMessage[];
     tools?: ToolDef[];
+    response_format?: ChatRequest["response_format"];
+    temperature?: number;
+    max_tokens?: number;
     onToken?: (t: string) => void;
     extras?: (r: ChatResult) => CallExtras;
   },
@@ -56,7 +101,14 @@ export async function callModel(
   let result: ChatResult;
   try {
     result = await getProvider(slot.provider).chat(
-      { model, messages: opts.messages, ...(opts.tools ? { tools: opts.tools } : {}) },
+      {
+        model,
+        messages: opts.messages,
+        ...(opts.tools ? { tools: opts.tools } : {}),
+        ...(opts.response_format ? { response_format: opts.response_format } : {}),
+        ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+        ...(opts.max_tokens !== undefined ? { max_tokens: opts.max_tokens } : {}),
+      },
       opts.onToken,
     );
   } catch (e) {

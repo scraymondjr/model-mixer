@@ -1,5 +1,10 @@
 import type { ChatRequest, ChatResult, ChatMessage, ToolCall } from "../../shared/types.js";
 import type { Provider } from "./types.js";
+import { mockExtract, mockSummarize } from "./mock-state.js";
+
+/** Markers from the SPEC prompts (Mode 2 extractor, Mode 3 summarizer). */
+const EXTRACTOR_MARK = "return ONLY the changes as a JSON patch";
+const SUMMARIZER_MARK = "Update the running summary";
 
 const est = (s: string) => Math.ceil(s.length / 4);
 const msgTokens = (m: ChatMessage) => est(m.content) + 4 + (m.tool_calls?.length ? est(JSON.stringify(m.tool_calls)) : 0);
@@ -139,7 +144,13 @@ export function createMockProvider(): Provider {
       let toolCalls: ToolCall[] = [];
       const orch = req.tools?.some((t) => t.function.name === "ask_model") ? mockOrchestrate(req) : null;
       const needCtx = mockNeedContext(req);
-      if (orch) {
+      const sys = req.messages[0]?.role === "system" ? req.messages[0].content : "";
+      const lastContent = req.messages[req.messages.length - 1]?.content ?? "";
+      if (!req.tools?.length && sys.includes(EXTRACTOR_MARK)) {
+        text = mockExtract(lastContent);
+      } else if (!req.tools?.length && sys.includes(SUMMARIZER_MARK)) {
+        text = mockSummarize(sys, lastContent);
+      } else if (orch) {
         text = orch.text;
         toolCalls = orch.tool_calls;
       } else if (needCtx) {

@@ -2,18 +2,20 @@ import { useRef, useState } from "react";
 import { api } from "./api";
 import { Inspector } from "./Inspector";
 import type {
-  ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent,
+  ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent, Mode,
 } from "../shared/types";
 
-type ModeChoice = "0" | "1" | "1f";
+type ModeChoice = "0" | "1" | "1f" | "2" | "3";
 const MODE_LABEL: Record<ModeChoice, string> = {
   "0": "Mode 0 · Full history",
   "1": "Mode 1 · Orchestrator",
   "1f": "Mode 1 · Forced delegation",
+  "2": "Mode 2 · Blackboard",
+  "3": "Mode 3 · Summary",
 };
 const choiceOf = (mode: number, forced?: boolean): ModeChoice | null =>
-  mode === 0 ? "0" : mode === 1 ? (forced ? "1f" : "1") : null;
-const modeArgs = (c: ModeChoice) => [c === "0" ? 0 : 1, c === "1f"] as const;
+  mode === 0 ? "0" : mode === 1 ? (forced ? "1f" : "1") : mode === 2 ? "2" : mode === 3 ? "3" : null;
+const modeArgs = (c: ModeChoice) => [c === "1f" ? 1 : (Number(c) as Mode), c === "1f"] as const;
 const modeLabel = (mode: number, forced?: boolean) => {
   const c = choiceOf(mode, forced);
   return c ? MODE_LABEL[c] : `Mode ${mode}`;
@@ -168,6 +170,10 @@ export function App() {
   const field = "h-8 min-w-0 rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20";
   const modeTone = session?.mode === 0
     ? "bg-zinc-100 text-zinc-700 ring-zinc-300"
+    : session?.mode === 2
+      ? "bg-emerald-50 text-emerald-800 ring-emerald-300"
+      : session?.mode === 3
+        ? "bg-sky-50 text-sky-800 ring-sky-300"
     : session?.forced_delegation
       ? "bg-amber-50 text-amber-800 ring-amber-300"
       : "bg-indigo-50 text-indigo-700 ring-indigo-300";
@@ -402,7 +408,7 @@ export function App() {
           </div>
         </section>
 
-        {session ? <Inspector id={session.id} events={events} totals={totals} /> : <aside className="border-l border-zinc-200 bg-white" />}
+        {session ? <Inspector id={session.id} session={session} events={events} totals={totals} windowTurns={config?.defaults.window_turns ?? 2} /> : <aside className="border-l border-zinc-200 bg-white" />}
       </main>
     </div>
   );

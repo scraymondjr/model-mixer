@@ -1,6 +1,6 @@
 // Thin HTTP client. No business logic: every call maps 1:1 to a server endpoint.
 import type {
-  ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent, TurnResponse,
+  ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, Mode, TraceEvent, TurnResponse,
 } from "../shared/types";
 
 async function j<T>(res: Response): Promise<T> {
@@ -15,9 +15,9 @@ export const api = {
   config: () => fetch("/api/config").then(j<ConfigResponse>),
   scenarios: () => fetch("/api/scenarios").then(j<Scenario[]>),
   sessions: () => fetch("/api/sessions").then(j<SessionListItem[]>),
-  createSession: (mode: 0 | 1, forced_delegation: boolean, scenario?: string) =>
+  createSession: (mode: Mode, forced_delegation: boolean, scenario?: string) =>
     post("/api/sessions", { mode, forced_delegation, scenario }).then(j<Session>),
-  setMode: (id: string, mode: 0 | 1, forced_delegation: boolean) =>
+  setMode: (id: string, mode: Mode, forced_delegation: boolean) =>
     post(`/api/sessions/${id}/mode`, { mode, forced_delegation }).then(j<Session>),
   renameSession: (id: string, name: string) =>
     fetch(`/api/sessions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).then(j<Session>),

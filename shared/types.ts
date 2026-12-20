@@ -19,7 +19,7 @@ export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
   tools?: ToolDef[];
-  response_format?: { type: "json_schema"; json_schema: object };
+  response_format?: { type: "json_schema"; json_schema: object } | { type: "json_object" };
   max_tokens?: number;
   temperature?: number;
   cache_hint?: "auto";
@@ -61,6 +61,10 @@ export interface Defaults {
   summary_target_tokens: number;
   max_delegations_per_turn: number;
   budget_usd: number;
+  /** Mode 2: fold appended deltas into a new base snapshot once they exceed this (estimated tokens). */
+  state_compact_delta_tokens: number;
+  /** Mode 2: how state patches are produced. Only "extractor" is built (SPEC 6: build extractor first). */
+  blackboard_update: "extractor" | "tool";
 }
 export interface ModelsConfig {
   slots: Record<SlotName, SlotConfig>;
@@ -94,6 +98,104 @@ export interface Session {
   orchestrator_messages?: ChatMessage[];
   /** Number of transcript entries already mirrored into orchestrator_messages. */
   orchestrator_synced?: number;
+  /** Mode 2: frozen base snapshot + append-only deltas + tombstones + materialized view. */
+  blackboard?: BlackboardStore;
+  /** Mode 3: rolling summary of the turns that left the active window. */
+  summary?: RollingSummary;
+}
+
+// ---- Mode 2 blackboard (SPEC section 6) ----
+/**
+ * Every list item carries an id and source_turn so add/update/tombstone work uniformly on every key
+ * (SPEC lists constraints/open_questions/preferences as plain strings; here they are {id,text,source_turn}).
+ */
+export interface BbTextItem {
+  id: string;
+  text: string;
+  source_turn: number;
+}
+export interface BbRuledOut extends BbTextItem {
+  reason: string;
+}
+export interface BbHypothesis extends BbTextItem {
+  status: "open" | "likely" | "unlikely";
+  evidence: string;
+}
+export interface BbDecision extends BbTextItem {
+  rationale: string;
+}
+export interface BbArtifact {
+  id: string;
+  name: string;
+  kind: "code" | "doc" | "table" | "note";
+  content: string;
+  source_turn: number;
+  updated_turn: number;
+}
+export interface Blackboard {
+  version: 1;
+  goal: string;
+  constraints: BbTextItem[];
+  confirmed_facts: BbTextItem[];
+  ruled_out: BbRuledOut[];
+  hypotheses: BbHypothesis[];
+  decisions: BbDecision[];
+  open_questions: BbTextItem[];
+  artifacts: BbArtifact[];
+  preferences: BbTextItem[];
+  updated_turn: number;
+}
+export type BlackboardListKey =
+  | "constraints" | "confirmed_facts" | "ruled_out" | "hypotheses" | "decisions" | "open_questions" | "artifacts" | "preferences";
+export type BlackboardKey = "goal" | BlackboardListKey;
+/** One extractor patch op. In stored deltas ops are normalized (ids assigned, values canonical). */
+export interface PatchOp {
+  op: "add" | "update" | "tombstone";
+  key: BlackboardKey;
+  id?: string;
+  value?: unknown;
+  reason?: string;
+  source_turn: number;
+}
+export interface StateDelta {
+  /** Visible turn whose extractor produced these ops. */
+  turn: number;
+  ops: PatchOp[];
+}
+/** A removed item, kept on disk forever (hidden from the materialized state and the prompt). */
+export interface TombstoneRecord {
+  key: BlackboardKey;
+  id: string;
+  previous_value: unknown;
+  reason: string;
+  source_turn: number;
+}
+export interface BlackboardStore {
+  /** Canonical frozen state; only replaced by compaction. */
+  base_snapshot: Blackboard;
+  /** Last visible turn folded into base_snapshot (0 = empty initial state). */
+  base_turn: number;
+  /** Normalized deltas since base_snapshot, in turn order (append-only). */
+  deltas: StateDelta[];
+  tombstones: TombstoneRecord[];
+  /** base_snapshot + deltas applied (tombstoned items removed). */
+  materialized: Blackboard;
+  compaction_count: number;
+}
+
+// ---- Mode 3 rolling summary ----
+export interface RollingSummary {
+  text: string;
+  /**
+   * Last VISIBLE turn number (1-based user turn; a visible turn = user message + assistant reply)
+   * folded into the summary. The active window for turn N is visible turns N-window_turns..N-1,
+   * which always start at covers_through_turn + 1 once the summary is up to date.
+   */
+  covers_through_turn: number;
+  /** Estimated tokens (ceil(chars / 4)); always <= summary_target_tokens. */
+  approx_tokens: number;
+  /** Visible turn after which the summary was last refreshed (0 = never). */
+  updated_at_turn: number;
 }
 
 /** ask_model tool arguments (SPEC section 6, field names verbatim). */
@@ -147,6 +249,16 @@ export interface CallEvent extends BaseEvent {
   need_context?: boolean;
   /** Specialist: file names in the brief that are not session attachments (skipped). */
   skipped_files?: string[];
+  // ---- Mode 2 / Mode 3 extras (optional) ----
+  /** Mode 2 responder: materialized state the responder saw (as of that call). */
+  state_snapshot?: Blackboard;
+  /** Mode 2 extractor: materialized state after its patch was applied. */
+  state_after?: Blackboard;
+  /** Mode 3: summary text the responder saw (responder) or the new summary (summarizer). */
+  summary_text?: string;
+  summary_covers_through_turn?: number;
+  /** Mode 3 responder: visible turn numbers sent raw in the active window. */
+  window?: number[];
 }
 export interface TurnSummaryEvent extends BaseEvent {
   event: "turn_summary";
@@ -193,7 +305,44 @@ export interface ErrorEvent extends BaseEvent {
   turn: number;
   message: string;
 }
-export type TraceEvent = UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent;
+export interface StatePatchEvent extends BaseEvent {
+  event: "state_patch";
+  turn: number;
+  mode: 2;
+  /** Normalized ops actually applied (appended to the delta log). */
+  ops: PatchOp[];
+  /** Ops from the extractor that were not applied, with why. */
+  rejected?: { op: unknown; error: string }[];
+  /** Set when the extractor reply could not be parsed or the call failed (state unchanged). */
+  error?: string;
+  /** Estimated tokens of all appended deltas after this patch. */
+  delta_tokens: number;
+  deltas: number;
+}
+export interface StateCompactEvent extends BaseEvent {
+  event: "state_compact";
+  turn: number;
+  mode: 2;
+  compaction_count: number;
+  folded_deltas: number;
+  folded_delta_tokens: number;
+  threshold_tokens: number;
+  base_tokens: number;
+}
+export interface SummaryUpdateEvent extends BaseEvent {
+  event: "summary_update";
+  turn: number;
+  mode: 3;
+  from_turn: number;
+  covers_through_turn: number;
+  previous_covers_through_turn: number;
+  approx_tokens: number;
+  /** The summarizer output exceeded summary_target_tokens and was cut by the harness. */
+  trimmed: boolean;
+}
+export type TraceEvent =
+  | UserTurnEvent | CallEvent | TurnSummaryEvent | ModeSwitchEvent | SessionRenameEvent | ErrorEvent
+  | StatePatchEvent | StateCompactEvent | SummaryUpdateEvent;
 
 // ---- HTTP API payloads ----
 export interface ConfigResponse {
@@ -210,6 +359,10 @@ export interface TurnResponse {
   turn: number;
   reply: Turn;
   summary: TurnSummaryEvent;
+  /** Mode 2: the blackboard after this turn's patch (and compaction). */
+  blackboard?: BlackboardStore;
+  /** Mode 3: the rolling summary after this turn's refresh. */
+  rolling_summary?: RollingSummary;
 }
 
 // ---- Scenarios (SCENARIOS.md) ----

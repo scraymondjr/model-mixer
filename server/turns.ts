@@ -2,6 +2,8 @@
 import { SLOT_NAMES, effectiveModel, loadConfig, providerAvailable } from "./config.js";
 import { BASE_SYSTEM, HttpError, callModel, newStats, round, withAttachments } from "./common.js";
 import { runMode1Turn } from "./mode1.js";
+import { runMode2Turn } from "./mode2.js";
+import { runMode3Turn } from "./mode3.js";
 import { autoName, logEvent, saveSession, setSessionName } from "./sessions.js";
 import type { ChatMessage, Session, SlotName, TurnRequest, TurnResponse, TurnSummaryEvent } from "../shared/types.js";
 
@@ -24,7 +26,7 @@ export async function runTurn(
 ): Promise<TurnResponse> {
   const text = (req.text ?? "").trim();
   if (!text) throw new HttpError(400, "text is required");
-  if (s.mode !== 0 && s.mode !== 1) throw new HttpError(400, `mode ${s.mode} is not implemented yet (C3 supports modes 0 and 1)`);
+  if (![0, 1, 2, 3].includes(s.mode)) throw new HttpError(400, `unknown mode ${String(s.mode)}`);
   const slotName: SlotName = req.slot ?? "main";
   if (!SLOT_NAMES.includes(slotName)) throw new HttpError(400, `unknown slot: ${slotName}`);
   const cfg = loadConfig();
@@ -37,6 +39,8 @@ export async function runTurn(
   if (!s.name) setSessionName(s, autoName(text), "auto");
 
   if (s.mode === 1) return runMode1Turn(s, { text, slot: slotName, attachments }, onToken);
+  if (s.mode === 2) return runMode2Turn(s, { text, slot: slotName, attachments }, onToken);
+  if (s.mode === 3) return runMode3Turn(s, { text, slot: slotName, attachments }, onToken);
 
   const turn = s.transcript.filter((t) => t.role === "user").length + 1; // visible turn number
   const model = effectiveModel(slot);
