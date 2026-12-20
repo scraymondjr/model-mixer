@@ -387,6 +387,8 @@ export interface StatePatchEvent extends BaseEvent {
   coerced?: string[];
   /** The extractor was re-asked once after hard validation errors. */
   retried?: boolean;
+  /** Extractor yielded nothing on a substantive turn; the deterministic structured fallback recorded the findings. */
+  fallback?: boolean;
   /** Estimated tokens of all appended deltas after this patch. */
   delta_tokens: number;
   deltas: number;
@@ -546,6 +548,157 @@ export interface M5ReplaySummary {
     accuracy_m5: number;
     questions: M5LookupResult[];
   };
+}
+
+// ---- M6: Scoped Contexts (scope:<id>, read-only scope:*), Provenance Envelope, Scenario F ----
+export type ScopeStatus = "decided" | "active" | "exploratory" | "archived";
+
+export const SCOPE_AUTHORITY_WEIGHT: Record<ScopeStatus, number> = {
+  decided: 4,
+  active: 3,
+  exploratory: 2,
+  archived: 1,
+};
+
+export interface ScopeMessage {
+  episode_id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  timestamp: string; // ISO-8601
+}
+
+export interface PromotedFact {
+  id: string;
+  text: string;
+  kind: "decision" | "fact" | "artifact";
+  source_scope_id: string;
+  episode_id?: string;
+  promoted_at: string;
+}
+
+export interface ScopeRecord {
+  /** Normalized as "scope:<slug>", e.g. "scope:main", "scope:backend-decision". */
+  id: string;
+  title: string;
+  status: ScopeStatus;
+  /** Compact 1-line index card. */
+  summary: string;
+  messages: ScopeMessage[];
+  promoted_facts: PromotedFact[];
+  updatedAt: string;
+}
+
+export interface ScopeIndexCard {
+  id: string;
+  title: string;
+  status: ScopeStatus;
+  summary: string;
+  message_count: number;
+  promoted_count: number;
+  updatedAt: string;
+}
+
+/** Provenance Envelope: where a cross-scope fact came from (drill into scope:<id> for the verbatim episode). */
+export interface ProvenanceHit {
+  scope_id: string;
+  scope_title: string;
+  status: ScopeStatus;
+  episode_id: string;
+  timestamp: string;
+  excerpt: string;
+  relevance: number;
+}
+
+export interface ScopeConflict {
+  decided_scope_id: string;
+  conflicting_scope_id: string;
+  note: string;
+}
+
+export interface ScopeQueryRequest {
+  target: string;
+  question: string;
+  callerScopeId?: string;
+  mode?: "cheap" | "verbatim";
+  topK?: number;
+}
+
+export interface ScopeQueryResponse {
+  target: string;
+  read_only_view: boolean;
+  answer: string;
+  conflicts: ScopeConflict[];
+  hits: ProvenanceHit[];
+  metrics: {
+    scopes_total: number;
+    scopes_matched: number;
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+    latency_ms: number;
+  };
+}
+
+export interface ScopesIndexResponse {
+  scopes: ScopeIndexCard[];
+  charter: PromotedFact[];
+  /** Promoted artifact links (Artifact Registry). */
+  registry: PromotedFact[];
+}
+
+export interface ScopeEpisodeResponse {
+  scope_id: string;
+  episode_id: string;
+  messages: ScopeMessage[];
+}
+
+export interface M6StrategyTotals {
+  strategy: "control" | "m6";
+  calls: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  latency_ms: number;
+}
+
+export interface M6QuerySide {
+  answer: string;
+  recall_hits: number;
+  recall_total: number;
+  provenance_pass: boolean;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  latency_ms: number;
+}
+
+export interface M6QueryResult {
+  id: "Q1" | "Q2" | "Q3" | "Q4" | "Q5";
+  kind: "authority_conflict" | "cross_scope_recall" | "archived_suppression" | "cross_scope_synthesis";
+  question: string;
+  expected_scopes: string[];
+  m6_hits: ProvenanceHit[];
+  m6_conflicts: ScopeConflict[];
+  control: M6QuerySide;
+  m6: M6QuerySide;
+}
+
+export interface M6ReplaySummary {
+  scenario: "F";
+  title: string;
+  mock: boolean;
+  run_at: string;
+  models: Record<SlotName, string>;
+  providers: Record<SlotName, ProviderName>;
+  fixture: { scopes: number; episodes: number; messages: number; approx_tokens: number };
+  control: M6StrategyTotals;
+  m6: M6StrategyTotals;
+  /** Percent change of M6 vs Control (negative = M6 uses less). */
+  comparison: { tokens_in_delta_pct: number | null; tokens_out_delta_pct: number | null; cost_delta_pct: number | null; latency_delta_pct: number | null };
+  /** 0-100 percentages and booleans for the M6 virtual view. */
+  metrics: { recall_accuracy: number; provenance_accuracy: number; authority_conflict_pass: boolean; read_only_guard_pass: boolean };
+  control_metrics: { recall_accuracy: number; provenance_accuracy: number; authority_conflict_pass: boolean };
+  queries: M6QueryResult[];
 }
 
 // ---- Scenarios (SCENARIOS.md) ----

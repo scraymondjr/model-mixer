@@ -9,9 +9,11 @@ import { optionsFromRequest, readReplaySummaries, readReplaySummary, runReplay }
 import { askArtifacts } from "./artifacts.js";
 import { ingestMonitorEvent } from "./triage.js";
 import { readM5Summary } from "./eval-m5.js";
+import { readM6Summary } from "./eval-m6.js";
+import { getScopeStore, isVirtualScopeId, queryScopes } from "./scopes.js";
 import { loadWorkspaceView } from "./workspace-demo.js";
 import { SCENARIOS, getScenario, nextHint, scenarioIds } from "./scenarios.js";
-import type { ArtifactsResponse, ConfigResponse, Mode, MonitorEventRequest, MonitorEventsResponse, ReplayRunRequest, ReplaysResponse, Session, TurnRequest } from "../shared/types.js";
+import type { ScopeQueryRequest, ArtifactsResponse, ConfigResponse, Mode, MonitorEventRequest, MonitorEventsResponse, ReplayRunRequest, ReplaysResponse, Session, TurnRequest } from "../shared/types.js";
 
 export const app = new Hono();
 
@@ -197,6 +199,44 @@ app.get("/api/sessions/:id/export", (c) => {
   });
 });
 
+// ---- M6: scoped contexts. Write-local (concrete scope:<id> only); scope:* is a read-only virtual view. ----
+const jsonBody = async (c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> => {
+  const b = await c.req.json().catch(() => null);
+  if (!b || typeof b !== "object" || Array.isArray(b)) throw new HttpError(400, "invalid JSON body");
+  return b as Record<string, unknown>;
+};
+
+app.get("/api/scopes", (c) => c.json(getScopeStore().index()));
+
+app.post("/api/scopes", async (c) => {
+  const b = await jsonBody(c);
+  return c.json(getScopeStore().createScope({ id: b.id, title: b.title, status: b.status, summary: b.summary }), 201);
+});
+
+// Registered before the /:id routes.
+app.post("/api/scopes/query", async (c) => c.json(await queryScopes(getScopeStore(), (await jsonBody(c)) as unknown as ScopeQueryRequest)));
+
+app.patch("/api/scopes/:id", async (c) => {
+  const b = await jsonBody(c);
+  return c.json(getScopeStore().updateScope(c.req.param("id"), { title: b.title, status: b.status, summary: b.summary }));
+});
+
+app.post("/api/scopes/:id/messages", async (c) => {
+  const id = c.req.param("id");
+  if (isVirtualScopeId(id)) throw new HttpError(405, "scope:* is a read-only virtual view; writes must target a concrete scope:<id>");
+  const b = await jsonBody(c);
+  return c.json(getScopeStore().appendMessage(id, { episode_id: b.episode_id, role: b.role, content: b.content, timestamp: b.timestamp }), 201);
+});
+
+app.post("/api/scopes/:id/promote", async (c) => {
+  const id = c.req.param("id");
+  if (isVirtualScopeId(id)) throw new HttpError(405, "scope:* is a read-only virtual view; writes must target a concrete scope:<id>");
+  const b = await jsonBody(c);
+  return c.json(getScopeStore().promote(id, { text: b.text, kind: b.kind, episode_id: b.episode_id }), 201);
+});
+
+app.get("/api/scopes/:id/episodes/:episodeId", (c) => c.json(getScopeStore().episode(c.req.param("id"), c.req.param("episodeId"))));
+
 // ---- Scoreboard (replay summaries under data/replays/) ----
 app.get("/api/replays", (c) => c.json({ scenarios: readReplaySummaries() } satisfies ReplaysResponse));
 
@@ -213,6 +253,13 @@ app.get("/api/replays/m5", (c) => {
   const m5 = readM5Summary();
   if (!m5) throw new HttpError(404, "no Scenario E run yet (npm run eval:m5)");
   return c.json(m5);
+});
+
+// Scenario F (M6 benchmark, npm run eval:m6). Registered before /:scenario.
+app.get("/api/replays/m6", (c) => {
+  const m6 = readM6Summary();
+  if (!m6) throw new HttpError(404, "no Scenario F run yet (npm run eval:m6)");
+  return c.json(m6);
 });
 
 app.get("/api/replays/:scenario", (c) => {

@@ -210,6 +210,7 @@ function newItemFields(key: BlackboardListKey, value: unknown, reason: string | 
 function updateFields(key: BlackboardListKey, value: unknown): Record<string, unknown> | string {
   const v: Record<string, unknown> = typeof value === "string" ? (key === "artifacts" ? { content: value } : { text: value }) : value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const out: Record<string, unknown> = {};
+  let sawEmpty = false;
   for (const f of FIELDS[key]) {
     if (f === "id" || f === "source_turn" || f === "updated_turn" || !(f in v)) continue;
     if (f === "status") {
@@ -220,9 +221,13 @@ function updateFields(key: BlackboardListKey, value: unknown): Record<string, un
       out.kind = artifactKind(String(v.name ?? ""), v.kind);
       continue;
     }
-    if (typeof v[f] === "string") out[f] = f === "content" ? v[f] : (v[f] as string).trim();
+    if (typeof v[f] === "string") {
+      // Never blank out an existing field: empty / whitespace-only strings are skipped.
+      if (!(v[f] as string).trim()) sawEmpty = true;
+      else out[f] = f === "content" ? v[f] : (v[f] as string).trim();
+    }
   }
-  if (!Object.keys(out).length) return "update has no recognised fields";
+  if (!Object.keys(out).length) return sawEmpty ? "update cannot overwrite existing fields with empty values" : "update has no recognised fields";
   return out;
 }
 
@@ -347,10 +352,12 @@ export function applyOps(state: Blackboard, rawOps: unknown[], turn: number, use
         const same = (items as BbArtifact[]).find((a) => a.name === fields.name);
         if (same) {
           // Re-adding an artifact by name updates its content in place.
-          if (same.content === fields.content) reject(`artifact ${same.name} unchanged`);
+          // An empty re-add never wipes the stored content.
+          const content = String(fields.content).trim() ? fields.content : same.content;
+          if (same.content === content) reject(`artifact ${same.name} unchanged`);
           else {
-            Object.assign(same, { content: fields.content, kind: fields.kind, updated_turn: st });
-            applied.push({ op: "update", key, id: same.id, value: { kind: fields.kind, content: fields.content }, source_turn: st });
+            Object.assign(same, { content, kind: fields.kind, updated_turn: st });
+            applied.push({ op: "update", key, id: same.id, value: { kind: fields.kind, content }, source_turn: st });
           }
           continue;
         }
@@ -446,6 +453,92 @@ export function parsePatch(text: string): { ops: unknown[] } | string {
     }
   }
   return "extractor reply is not valid JSON";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Substantive-turn detection + deterministic fallback (cheap extractors often return {"ops": []})
+// ---------------------------------------------------------------------------------------------
+
+export interface FallbackCandidate {
+  key: "decisions" | "constraints" | "confirmed_facts";
+  text: string;
+}
+
+const SENTENCE_REQUEST_RE = /^(?:please\s+)?(list|give|show|write|summari[sz]e|turn|review|explain|walk|remind|audit|tell|brainstorm|pick|describe|compare|can you|could you|would you|what|why|how|which|should|do we|is it)\b/i;
+const DECISION_MARK = /\b(we(?:'ve| have)? decided|decision\s*:|decided to|we(?:'ll| will) (?:use|go with)|let's go with|going with|we chose|settled on)\b/i;
+const CONSTRAINT_MARK = /(\bconstraint\s*:|\brequirement\s*:|\bmust not\b|\bmust\b|\bnever\b|\balways\b|\bat most\b|\bno more than\b|\bhard limit\b|\bcannot\b|\bcan't\b)/i;
+const FINDING_MARK = /\b(root cause|caused by|the (?:bug|issue|problem|culprit|regression) (?:is|was)|turns out|confirmed that|we found|i found|found that|finding\s*:|reproduced|measured)\b/i;
+const NORM_STOP = new Set("the a an and or to of in on for with that this is are was were be it its as at by from we i you our your not".split(" "));
+
+const normWords = (t: string): Set<string> =>
+  new Set((t.toLowerCase().match(/[a-z0-9$_][a-z0-9$_.-]*/g) ?? []).map((w) => w.replace(/[.-]+$/, "")).filter((w) => w.length > 1 && !NORM_STOP.has(w)));
+
+/** One of the existing items already says (most of) this: shared-word containment against the smaller side. */
+function represented(bb: Blackboard, text: string): boolean {
+  const a = normWords(text);
+  if (!a.size) return true;
+  const pools = [bb.constraints, bb.confirmed_facts, bb.decisions, bb.preferences, bb.ruled_out, bb.hypotheses, bb.open_questions] as unknown as { text: string }[][];
+  for (const pool of pools)
+    for (const it of pool) {
+      const b = normWords(it.text);
+      if (!b.size) continue;
+      let n = 0;
+      for (const w of a) if (b.has(w)) n++;
+      if (n / Math.min(a.size, b.size) >= 0.6) return true;
+    }
+  return false;
+}
+
+function sentencesOf(text: string): string[] {
+  const body = text
+    .split("\n\n[attachment: ")[0]!
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[mock [^\]]*\][^"]*"/g, " ");
+  return body
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((x) => x.replace(/^[\s>*\-\d.)#]+/, "").replace(/\s+/g, " ").trim())
+    .filter((x) => x.length >= 20 && x.split(" ").length >= 4 && !/[?]["'”…)]*$/.test(x) && !SENTENCE_REQUEST_RE.test(x));
+}
+
+/** Concise, deduplicated statements in the turn that the blackboard does not hold yet. Pure. */
+export function substantiveCandidates(bb: Blackboard, userText: string, replyText: string): FallbackCandidate[] {
+  const out: FallbackCandidate[] = [];
+  const seen: Set<string>[] = [];
+  const push = (key: FallbackCandidate["key"], raw: string) => {
+    const text = raw.length > 200 ? `${raw.slice(0, 199).trimEnd()}…` : raw;
+    const w = normWords(text);
+    if (represented(bb, text)) return;
+    for (const prev of seen) {
+      let n = 0;
+      for (const x of w) if (prev.has(x)) n++;
+      if (n / Math.min(w.size, prev.size || 1) >= 0.8) return;
+    }
+    seen.push(w);
+    out.push({ key, text });
+  };
+  for (const sent of sentencesOf(userText)) {
+    if (DECISION_MARK.test(sent)) push("decisions", sent);
+    else if (FINDING_MARK.test(sent)) push("confirmed_facts", sent);
+    else if (CONSTRAINT_MARK.test(sent)) push("constraints", sent);
+  }
+  // Only explicit finding statements count from the assistant reply (it may also echo the user).
+  for (const sent of sentencesOf(replyText)) if (FINDING_MARK.test(sent)) push("confirmed_facts", sent);
+  return out.slice(0, 4);
+}
+
+/** Does this turn introduce decisions / constraints / findings that the blackboard does not hold yet? Pure. */
+export function turnHasSubstantiveNewContent(bb: Blackboard, userText: string, replyText: string): boolean {
+  return substantiveCandidates(bb, userText, replyText).length > 0;
+}
+
+/** Minimal valid ops capturing the turn's substantive statements (never raw multi-paragraph prose). Pure. */
+export function deterministicFallbackOps(bb: Blackboard, turn: number, userText: string, replyText: string): PatchOp[] {
+  return substantiveCandidates(bb, userText, replyText).map((c): PatchOp => ({
+    op: "add",
+    key: c.key,
+    value: c.key === "decisions" ? { text: c.text, rationale: "captured deterministically from the turn" } : c.text,
+    source_turn: turn,
+  }));
 }
 
 export interface PatchOutcome {
@@ -615,21 +708,33 @@ export async function runMode2Turn(
     }
     return o!;
   };
+  const userText = withAttachments(s, req.text, req.attachments);
+  const willEnsure = req.attachments.some((n) => !store.materialized.artifacts.some((a) => matchAttachment({ [n]: "" }, a.name) !== undefined));
+  const callFailed = (o: PatchOutcome) => Boolean(o.error?.startsWith("extractor call failed"));
+  let fallback = false;
   outcome = await extract(exMessages);
-  if (outcome.hardErrors.length && !outcome.error?.startsWith("extractor call failed")) {
+  const emptyDespiteNew = (o: PatchOutcome) =>
+    o.applied.length === 0 && !callFailed(o) && !willEnsure && turnHasSubstantiveNewContent(store.materialized, userText, result.text);
+  if ((outcome.hardErrors.length && !callFailed(outcome)) || emptyDespiteNew(outcome)) {
     retried = true;
     const prev = outcome;
-    const retry = await extract([
-      ...exMessages,
-      { role: "assistant", content: lastExtractorText },
-      {
-        role: "user",
-        content: `Your JSON patch had validation errors:\n${prev.hardErrors.map((e) => `- ${e}`).join("\n")}\nReturn a corrected JSON patch (the complete { "ops": [...] } object) fixing these errors. JSON only.`,
-      },
-    ]);
-    // Keep whichever attempt left fewer hard errors (ties favour the retry).
-    if (retry.hardErrors.length <= prev.hardErrors.length && !retry.error?.startsWith("extractor call failed")) outcome = retry;
+    const why = prev.hardErrors.length
+      ? `Your JSON patch had validation errors:\n${prev.hardErrors.map((e) => `- ${e}`).join("\n")}\nReturn a corrected JSON patch (the complete { "ops": [...] } object) fixing these errors. JSON only.`
+      : `Your JSON patch was empty ({ "ops": [] }) although this turn contains substantive new findings, decisions or constraints that the state does not hold yet:\n${substantiveCandidates(store.materialized, userText, result.text).map((c) => `- (${c.key}) ${c.text}`).join("\n")}\nReturn a minimal valid { "ops": [...] } JSON patch recording them. JSON only.`;
+    const retry = await extract([...exMessages, { role: "assistant", content: lastExtractorText }, { role: "user", content: why }]);
+    // Keep whichever attempt left fewer hard errors (ties favour the retry); an empty attempt never beats one that applied ops.
+    if (prev.applied.length === 0 && retry.applied.length > 0) outcome = retry;
+    else if (retry.hardErrors.length <= prev.hardErrors.length && !callFailed(retry)) outcome = retry;
     else outcome = prev;
+  }
+  // Still nothing applied on a substantive turn (empty ops, `{}`, malformed JSON, failed call): never drop the finding.
+  if (outcome.applied.length === 0 && turnHasSubstantiveNewContent(store.materialized, userText, result.text)) {
+    const ops = deterministicFallbackOps(store.materialized, turn, userText, result.text);
+    const fb = applyPatchToStore(store, JSON.stringify({ ops }), turn);
+    if (fb.applied.length) {
+      fallback = true;
+      outcome = { ...fb, rejected: outcome.rejected, ...(outcome.error ? { error: outcome.error } : {}) };
+    }
   }
   // Auto-ensure an artifact record for every file attached this turn so later turns bind it verbatim.
   for (const name of req.attachments) {
@@ -659,6 +764,7 @@ export async function runMode2Turn(
     ...(outcome!.error ? { error: outcome!.error } : {}),
     ...(outcome!.coerced.length ? { coerced: outcome!.coerced } : {}),
     ...(retried ? { retried: true } : {}),
+    ...(fallback ? { fallback: true } : {}),
     delta_tokens: dTokens,
     deltas: store.deltas.length,
   });

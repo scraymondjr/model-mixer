@@ -11,7 +11,7 @@ export const BASE_SYSTEM =
   "You are a helpful assistant in a multi-model testbench. Answer the user's current message clearly and concisely.";
 
 export class HttpError extends Error {
-  constructor(public status: 400 | 404 | 409 | 502, message: string) {
+  constructor(public status: 400 | 404 | 405 | 409 | 502, message: string) {
     super(message);
   }
 }
