@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { api } from "./api";
 import { Inspector } from "./Inspector";
 import { Scoreboard } from "./Scoreboard";
-import { navigate, useView } from "./route";
+import { ViewNav, Workspace } from "./Workspace";
+import { useView } from "./route";
 import type {
   ConfigResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, TraceEvent, Mode,
 } from "../shared/types";
@@ -181,23 +182,14 @@ export function App() {
       ? "bg-amber-50 text-amber-800 ring-amber-300"
       : "bg-indigo-50 text-indigo-700 ring-indigo-300";
 
+  if (view === "workspace") return <Workspace />;
+
   return (
     <div className="flex h-screen min-w-0 flex-col overflow-hidden" ref={(el) => { if (el && view === "chat" && !booted.current) { booted.current = true; void bootstrap(); } }}>
       <header className="shrink-0 border-b border-zinc-200 bg-white px-4 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="text-sm font-semibold tracking-tight text-zinc-900">Model Mixer</h1>
-          <nav className="flex shrink-0 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5" aria-label="View">
-            {(["chat", "scoreboard"] as const).map((v) => (
-              <button
-                key={v}
-                aria-current={view === v ? "page" : undefined}
-                className={`h-6 rounded px-2.5 text-xs font-medium transition-colors ${view === v ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-800"}`}
-                onClick={() => navigate(v)}
-              >
-                {v === "chat" ? "Chat" : "Scoreboard"}
-              </button>
-            ))}
-          </nav>
+          <ViewNav view={view} />
           {view === "chat" && (
             <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${modeTone}`}>
               {session ? modeLabel(session.mode, session.forced_delegation) : "no session"}

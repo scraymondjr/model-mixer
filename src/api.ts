@@ -3,6 +3,7 @@ import type {
   ArtifactsResponse, AskArtifactsResponse, M5ReplaySummary, MonitorEventRequest, MonitorEventResponse, MonitorEventsResponse,
   ConfigResponse, ReplayRunRequest, ReplaysResponse, Scenario, ScenarioHint, Session, SessionListItem, SessionTotals, SlotName, Mode, TraceEvent, TurnResponse,
 } from "../shared/types";
+import type { WorkspaceViewData } from "../shared/workspace-types";
 
 async function j<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
@@ -37,5 +38,6 @@ export const api = {
   getMonitorEvents: (id: string) => fetch(`/api/sessions/${id}/monitor-events`).then(j<MonitorEventsResponse>),
   postMonitorEvent: (id: string, e: MonitorEventRequest) => post(`/api/sessions/${id}/events`, e).then(j<MonitorEventResponse>),
   getM5Replay: () => fetch("/api/replays/m5").then(j<M5ReplaySummary>),
+  workspaceDemo: () => fetch("/api/workspace-demo").then(j<WorkspaceViewData>),
   exportUrl: (id: string) => `/api/sessions/${id}/export`,
 };

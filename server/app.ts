@@ -9,6 +9,7 @@ import { optionsFromRequest, readReplaySummaries, readReplaySummary, runReplay }
 import { askArtifacts } from "./artifacts.js";
 import { ingestMonitorEvent } from "./triage.js";
 import { readM5Summary } from "./eval-m5.js";
+import { loadWorkspaceView } from "./workspace-demo.js";
 import { SCENARIOS, getScenario, nextHint, scenarioIds } from "./scenarios.js";
 import type { ArtifactsResponse, ConfigResponse, Mode, MonitorEventRequest, MonitorEventsResponse, ReplayRunRequest, ReplaysResponse, Session, TurnRequest } from "../shared/types.js";
 
@@ -219,6 +220,8 @@ app.get("/api/replays/:scenario", (c) => {
   if (!sc) throw new HttpError(404, "no replay for that scenario");
   return c.json(sc);
 });
+
+app.get("/api/workspace-demo", (c) => c.json(loadWorkspaceView()));
 
 // Serve the built UI when present (npm run build && npm start).
 const dist = resolve(ROOT, "dist");

@@ -2,7 +2,7 @@
 // the browser's popstate listener lives in subscribe(), so Back/Forward keep the view in sync.
 import { useSyncExternalStore } from "react";
 
-export type View = "chat" | "scoreboard";
+export type View = "chat" | "scoreboard" | "workspace";
 const listeners = new Set<() => void>();
 
 const subscribe = (cb: () => void) => {
@@ -16,12 +16,15 @@ const subscribe = (cb: () => void) => {
 function notify() {
   listeners.forEach((l) => l());
 }
-const snapshot = (): View => (window.location.pathname.replace(/\/+$/, "") === "/scoreboard" ? "scoreboard" : "chat");
+const snapshot = (): View => {
+  const p = window.location.pathname.replace(/\/+$/, "");
+  return p === "/scoreboard" ? "scoreboard" : p === "/workspace" ? "workspace" : "chat";
+};
 
 export const useView = (): View => useSyncExternalStore(subscribe, snapshot, () => "chat");
 
 export function navigate(view: View) {
-  const path = view === "scoreboard" ? "/scoreboard" : "/";
+  const path = view === "scoreboard" ? "/scoreboard" : view === "workspace" ? "/workspace" : "/";
   if (window.location.pathname !== path) window.history.pushState(null, "", path);
   notify();
 }
