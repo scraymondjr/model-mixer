@@ -27,6 +27,7 @@ export function redact(s: string): string {
     process.env.ANTHROPIC_API_KEY,
     process.env.OPENAI_API_KEY,
     process.env.GEMINI_API_KEY,
+    process.env.OPENCODE_API_KEY,
   ]) {
     if (k && k.length >= 8) out = out.split(k).join("[redacted]");
   }
@@ -53,6 +54,81 @@ export function toWireMessages(messages: ChatMessage[]): Record<string, unknown>
     if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id ?? "", content: m.content };
     return { role: m.role, content: m.content };
   });
+}
+
+/** Parse an OpenAI-style chat completion (SSE stream or JSON): text, ttft, usage, accumulated tool calls. */
+export async function readCompletion(
+  res: Response,
+  stream: boolean,
+  start: number,
+  onToken?: (t: string) => void,
+): Promise<{ text: string; ttft: number | null; usage: any; toolCalls: ToolCall[]; rawResponse: unknown }> {
+    let text = "";
+    let ttft: number | null = null;
+    let usage: any = null;
+    const toolAcc = new Map<number, ToolCall>();
+    let rawResponse: unknown;
+
+    if (stream && res.body) {
+      const chunks: unknown[] = [];
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === "[DONE]") continue;
+          let j: any;
+          try {
+            j = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          chunks.push(j);
+          if (j.usage) usage = j.usage;
+          const delta = j.choices?.[0]?.delta;
+          if (delta?.content) {
+            if (ttft === null) ttft = Math.round(performance.now() - start);
+            text += delta.content;
+            onToken?.(delta.content);
+          }
+          for (const tc of delta?.tool_calls ?? []) {
+            const cur = toolAcc.get(tc.index ?? 0) ?? {
+              id: "",
+              type: "function" as const,
+              function: { name: "", arguments: "" },
+            };
+            if (tc.id) cur.id = tc.id;
+            if (tc.function?.name) cur.function.name += tc.function.name;
+            if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+            toolAcc.set(tc.index ?? 0, cur);
+          }
+        }
+      }
+      rawResponse = { chunks };
+    } else {
+      const j: any = await res.json();
+      rawResponse = j;
+      text = j.choices?.[0]?.message?.content ?? "";
+      usage = j.usage;
+      for (const [i, tc] of (j.choices?.[0]?.message?.tool_calls ?? []).entries())
+        toolAcc.set(i, {
+          id: String(tc.id ?? `call_${i}`),
+          type: "function",
+          function: { name: String(tc.function?.name ?? ""), arguments: String(tc.function?.arguments ?? "") },
+        });
+    }
+  const toolCalls = [...toolAcc.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([i, v]) => (v.id ? v : { ...v, id: `call_${i}` }));
+  return { text, ttft, usage, toolCalls, rawResponse };
 }
 
 export function createOpenRouterProvider(getPrices: (model: string) => Prices | undefined): Provider {
@@ -96,68 +172,7 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
         throw new Error(redact(`OpenRouter ${res.status}: ${t.slice(0, 500)}`));
       }
 
-      let text = "";
-      let ttft: number | null = null;
-      let usage: any = null;
-      const toolAcc = new Map<number, ToolCall>();
-      let rawResponse: unknown;
-
-      if (stream && res.body) {
-        const chunks: unknown[] = [];
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let nl: number;
-          while ((nl = buf.indexOf("\n")) >= 0) {
-            const line = buf.slice(0, nl).trim();
-            buf = buf.slice(nl + 1);
-            if (!line.startsWith("data:")) continue;
-            const data = line.slice(5).trim();
-            if (!data || data === "[DONE]") continue;
-            let j: any;
-            try {
-              j = JSON.parse(data);
-            } catch {
-              continue;
-            }
-            chunks.push(j);
-            if (j.usage) usage = j.usage;
-            const delta = j.choices?.[0]?.delta;
-            if (delta?.content) {
-              if (ttft === null) ttft = Math.round(performance.now() - start);
-              text += delta.content;
-              onToken?.(delta.content);
-            }
-            for (const tc of delta?.tool_calls ?? []) {
-              const cur = toolAcc.get(tc.index ?? 0) ?? {
-                id: "",
-                type: "function" as const,
-                function: { name: "", arguments: "" },
-              };
-              if (tc.id) cur.id = tc.id;
-              if (tc.function?.name) cur.function.name += tc.function.name;
-              if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
-              toolAcc.set(tc.index ?? 0, cur);
-            }
-          }
-        }
-        rawResponse = { chunks };
-      } else {
-        const j: any = await res.json();
-        rawResponse = j;
-        text = j.choices?.[0]?.message?.content ?? "";
-        usage = j.usage;
-        for (const [i, tc] of (j.choices?.[0]?.message?.tool_calls ?? []).entries())
-          toolAcc.set(i, {
-            id: String(tc.id ?? `call_${i}`),
-            type: "function",
-            function: { name: String(tc.function?.name ?? ""), arguments: String(tc.function?.arguments ?? "") },
-          });
-      }
+      const { text, ttft, usage, toolCalls, rawResponse } = await readCompletion(res, stream, start, onToken);
       const latency = Math.round(performance.now() - start);
 
       const input = usage?.prompt_tokens ?? 0;
@@ -172,9 +187,7 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
 
       const result: ChatResult = {
         text,
-        tool_calls: [...toolAcc.entries()]
-          .sort((a, b) => a[0] - b[0])
-          .map(([i, v]) => (v.id ? v : { ...v, id: `call_${i}` })),
+        tool_calls: toolCalls,
         usage: {
           input_tokens: input,
           cached_input_tokens: cached,

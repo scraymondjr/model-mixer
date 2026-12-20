@@ -54,9 +54,10 @@ function Row({ m }: { m: ReplayModeSummary }) {
   const heavy = m.calls_per_visible_turn >= 2;
   const cpPct = m.checkpoints_total ? m.checkpoints_passed / m.checkpoints_total : 0;
   const cpCost = m.cost_per_passed_checkpoint && m.cost_per_passed_checkpoint > 0 ? m.cost_per_passed_checkpoint : m.est_cost_per_passed_checkpoint;
+  const slotTip = (Object.keys(m.models) as (keyof typeof m.models)[]).map((n) => `${n}: ${m.providers?.[n] ? `${m.providers[n]}:` : ""}${m.models[n]}`).join("\n");
   return (
     <tr className="border-t border-zinc-100 hover:bg-zinc-50/70">
-      <td className="truncate py-1.5 pl-3 pr-1 font-medium text-zinc-800" title={MODE_LABEL[m.mode]}>{MODE_LABEL[m.mode] ?? m.mode}</td>
+      <td className="truncate py-1.5 pl-3 pr-1 font-medium text-zinc-800" title={`${MODE_LABEL[m.mode] ?? m.mode}\n${slotTip}`}>{MODE_LABEL[m.mode] ?? m.mode}</td>
       <td className="truncate px-1 tabular-nums" title="estimated (cached reference pricing, all calls) / actual (from trace)">
         <span className="text-zinc-800">{usd(m.est_cost_usd)}</span>
         <span className="text-zinc-400"> / {usd(m.total_cost_usd)}</span>
@@ -69,6 +70,7 @@ function Row({ m }: { m: ReplayModeSummary }) {
         </Badge>
       </td>
       <td className="truncate px-1 tabular-nums" title={m.input_tokens_vs_mode0_pct != null ? `${m.input_tokens_vs_mode0_pct}% of Mode 0 input tokens` : undefined}>{num(m.input_tokens)}</td>
+      <td className="truncate px-1 tabular-nums text-zinc-600" title="input tokens read per output token written">{m.reread_per_written == null ? "—" : m.reread_per_written.toFixed(1)}</td>
       <td className="truncate px-1 tabular-nums" title={`p90 ${ms(m.p90_latency_ms)}`}>{ms(m.median_latency_ms)}</td>
       <td className="px-1 tabular-nums">
         <span className={cpPct >= 0.8 ? "text-emerald-700" : cpPct >= 0.5 ? "text-amber-700" : "text-zinc-500"}>{m.checkpoints_passed}/{m.checkpoints_total}</span>
@@ -79,8 +81,8 @@ function Row({ m }: { m: ReplayModeSummary }) {
   );
 }
 
-const COLS = ["Mode", "Cost est / actual", "vs Mode 0", "Cache %", "Calls/Turn", "Input Tok", "Med. Latency", "Checkpoints", "Cost/CP", "Delegation"];
-const WIDTHS = ["13%", "15%", "8%", "15%", "8%", "9%", "8%", "8%", "8%", "8%"];
+const COLS = ["Mode", "Cost est / actual", "vs Mode 0", "Cache %", "Calls/Turn", "Input Tok", "Re-reads", "Med. Latency", "Checkpoints", "Cost/CP", "Delegation"];
+const WIDTHS = ["13%", "14%", "8%", "13%", "7%", "9%", "7%", "8%", "8%", "7%", "6%"];
 
 function ScenarioCard({ s }: { s: ReplayScenarioSummary }) {
   return (

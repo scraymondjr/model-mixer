@@ -28,6 +28,8 @@ export interface ChatRequest {
   max_tokens?: number;
   temperature?: number;
   cache_hint?: "auto";
+  /** Stable conversation id (opencode-go sends it as x-opencode-session for routing + prompt caching). */
+  session_id?: string;
 }
 export interface Usage {
   input_tokens: number;
@@ -48,7 +50,9 @@ export interface ChatResult {
 
 export type Mode = 0 | 1 | 2 | 3;
 export type SlotName = "main" | "specialist" | "cheap";
-export type ProviderName = "mock" | "openrouter" | "claude-cli";
+export type ProviderName = "mock" | "openrouter" | "claude-cli" | "opencode-go";
+/** `mixed` (replay only) = use each slot's configured / overridden provider, no forcing. */
+export type ReplayProvider = ProviderName | "mixed";
 
 export interface SlotConfig {
   provider: ProviderName;
@@ -57,6 +61,8 @@ export interface SlotConfig {
   openrouter_model?: string;
   /** Model alias used when provider is claude-cli (sonnet | opus | haiku). */
   claude_model?: string;
+  /** Model id used when provider is switched to opencode-go. */
+  opencode_model?: string;
   price_in_per_m: number | null;
   price_cached_in_per_m: number | null;
   price_out_per_m: number | null;
@@ -463,12 +469,16 @@ export interface ReplayModeSummary {
   run_at: string;
   /** Model id per slot used in this run. */
   models: Record<SlotName, string>;
+  /** Provider per slot used in this run (identifies mixed-provider runs). */
+  providers?: Record<SlotName, ProviderName>;
   visible_turns: number;
   total_calls: number;
   calls_per_visible_turn: number;
   input_tokens: number;
   cached_input_tokens: number;
   output_tokens: number;
+  /** input_tokens / output_tokens (2 decimals): input tokens read per output token written. null when no output. */
+  reread_per_written: number | null;
   cached_pct: number;
   median_latency_ms: number;
   p90_latency_ms: number;
@@ -502,7 +512,9 @@ export interface ReplayRunRequest {
   forced_delegation?: boolean;
   cache?: CacheState;
   mock?: boolean;
-  provider?: ProviderName;
+  provider?: ReplayProvider;
+  /** Per-slot overrides, values "provider:model" (e.g. "opencode-go:glm-5.3-flash"). */
+  slots?: Partial<Record<SlotName, string>>;
 }
 export interface ReplaysResponse {
   scenarios: ReplayScenarioSummary[];

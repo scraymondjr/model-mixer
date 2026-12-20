@@ -115,6 +115,7 @@ export async function callModel(
     result = await getProvider(slot.provider).chat(
       {
         model,
+        session_id: s.id,
         messages: opts.messages,
         ...(opts.tools ? { tools: opts.tools } : {}),
         ...(opts.json_schema ? { json_schema: opts.json_schema } : {}),

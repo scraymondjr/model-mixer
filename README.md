@@ -57,3 +57,11 @@ If time runs short, M3 can be done by hand: paste the scenario turns yourself an
 - Runs locally on the MacBook Air: light on RAM and disk, keys stay in a git-ignored `.env`.
 - Free tiers first. A mock provider lets you build and test with zero API spend.
 - Everything stays local in this folder. No repo, push or deploy unless you decide otherwise.
+
+## OpenCode Go, mixed-provider runs and the Re-reads metric
+
+- **`opencode-go` provider** (`server/providers/opencode.ts`): OpenAI chat-completions against `https://opencode.ai/zen/go/v1` (override with `OPENCODE_GO_BASE_URL`), auth via `OPENCODE_API_KEY`. Each call sends `x-opencode-session: <session id>` and `User-Agent: model-mixer/0.1`. Cached tokens come from `usage.prompt_tokens_details.cached_tokens`; cost is `usage.opencode.list_cost` (API-equivalent, the subscription bills $0). Model id per slot: `opencode_model` in `config/models.json`.
+- **Mixed providers per run**: `--slot <name>=<provider>:<model>` (repeatable; split on the first `:`, so ids like `anthropic/claude-sonnet-4.5` work), e.g.
+  `npm run replay -- --scenario A --modes 0,3 --slot main=opencode-go:glm-5.3-flash --slot specialist=claude-cli:opus --slot cheap=opencode-go:glm-5.3-flash`.
+  `--provider mixed` means "each slot keeps its configured/overridden provider" (same as omitting it); `--provider opencode-go` forces all slots. Precedence: `MMCL_FORCE_MOCK` / `--mock` > `--slot` > `--provider` > config. The API takes `slots: {main: "opencode-go:glm-5.3-flash"}` on `POST /api/replays/run`. Summaries record `providers` per slot next to `models`.
+- **Re-reads** (`reread_per_written` = input tokens / output tokens, 2 decimals): input tokens read per output token written; in the summary JSON/CSV and the `/scoreboard` "Re-reads" column.

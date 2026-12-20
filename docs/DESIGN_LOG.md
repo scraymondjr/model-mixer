@@ -14,6 +14,8 @@ Living record of **Accepted**, **In-Progress / Open**, and **Rejected / Deferred
   - **Mode 3:** Rolling Summary (`<= 500` tokens) + active window (`K = 2` turns).
 - **Tiered model mixing as a core goal:** Combine **Small/Fast** (Haiku, Muse, Inkling 2 Small, Gemma 4, Flash-Lite), **Mid/Workhorse** (Sonnet, DeepSeek), and **Frontier** (Opus, GPT-4.1) across slots to optimize quality-adjusted cost and wall-clock speed (`tok/s`).
 - **Multi-subscription provider mixing (`claude-cli` + OpenCode Go + OpenRouter):** Each slot in `config/models.json` can bind to its own provider (`mock`, `openrouter`, `claude-cli`, and upcoming `opencode`) so cross-provider mixes can run at `$0` incremental API cost.
+- **OpenCode Go provider (`opencode-go`, MM-12):** Direct chat-completions provider (`$OPENCODE_API_KEY`, needs `x-opencode-session` + User-Agent); reports `cached_tokens`; cost recorded is `usage.opencode.list_cost` (API-equivalent). Mixed-provider runs via `--slot name=provider:model` / `--provider mixed`.
+- **Re-reads metric (MM-12):** `reread_per_written` (`input_tokens / output_tokens`) is in the replay summary, CSV and `/scoreboard` ("Re-reads"). The dedicated cheap `searcher` role remains open.
 - **Explicit Anthropic prompt caching on OpenRouter (`6dd5a23`) & safe `max_tokens` default (`7a8add7`):** Anthropic models via OpenRouter/Bedrock require top-level `cache_control: { type: "ephemeral" }` to cache; defaulting `max_tokens: 4096` avoids 64k output reservations triggering HTTP 402 on capped keys.
 - **Strict JSON schema + verbatim artifact binding for Mode 2 (`26c7cd3`):** Schema enforcement via `--json-schema` eliminated syntax errors (`0` rejected/retried ops), and binding real session attachment contents after deltas eliminated hallucinated APIs on Turn 7.
 
@@ -25,9 +27,8 @@ Living record of **Accepted**, **In-Progress / Open**, and **Rejected / Deferred
   1. Promote extractor to `mid` tier (`sonnet` / `deepseek`) or use an explicit turn-delta completeness check.
   2. Have the responder itself emit `update_state` tool patches (`blackboard_update: "tool"`, already anticipated in `SPEC.md`) instead of a separate cheap extractor hop.
 - **Verbatim artifact binding for Mode 3 (Rolling Summary):** Mode 3 hit `5/5` on both OpenRouter (`−5.5%`) and Claude Max (`−22.7%`), but on Turn 7 Opus noted it didn't have `worker.ts` verbatim and reconstructed it from discussion. Adding Mode 2's verbatim artifact binding to Mode 3 is a clean, low-cost reliability upgrade.
-- **OpenCode Go provider (`$OPENCODE_API_KEY`):** Wire `opencode` provider so slots can mix `DeepSeek` / `Muse` / `Inkling 2 Small` with `claude-cli` `Opus` in the same session, and verify whether OpenCode reports `cached_tokens`.
 - **Long-session post-TTL live test (Scenario D, 48 turns):** Mock runs showed Mode 2 beating Mode 0 by `28.9%` (`71.1%` cost) on Scenario D `post_ttl`. Still needs a live run once Mode 2's semantic omission is fixed.
-- **Scoreboard metric addition (inspired by `lein-goedbloed/claude-orchestration-setup`):** Add **`re-reads per written token`** (`input_tokens / output_tokens`) to `/scoreboard`, and explore a dedicated cheap `searcher` role (reads noisy files, returns compact conclusions).
+- **Dedicated cheap `searcher` role (inspired by `lein-goedbloed/claude-orchestration-setup`):** reads noisy files, returns compact conclusions; judge it by the Re-reads metric.
 - **Project Workspace application (post-core):** Top-level Chief of Staff chat + left sidebar of Projects (each with `CHARTER.md` + LLM-wiki context + optional Tracks for multi-track projects like `shrincs.review` + bounded-context milestone sessions). Keep UX human-driven (never a decision inbox/queue).
 
 ---
@@ -56,3 +57,10 @@ Living record of **Accepted**, **In-Progress / Open**, and **Rejected / Deferred
 - **Mode 1-forced:** `$0.6861` (`+126.9%`), `51.0%` cache, `24.6s`, `5/5` CPs
 - **Mode 2:** `$0.2292` (`−24.2%`), `18.3%` cache, `16.3s`, `3/5` CPs *(0 schema errors + verbatim `worker.ts`, but Haiku emitted `ops: []` on T3)*
 - **Mode 3:** `$0.2338` (`−22.7%`), `2.3%` cache, `13.6s`, `5/5` CPs *(cleanest apples-to-apples winner)*
+
+### Run 3 — Mixed: OpenCode Go `glm-5.3-flash` (main, cheap) + `claude-cli` `opus` (specialist) · Scenario A (warm, $0 billed, list-equivalent cost)
+- **Mode 0:** `$0.2268` (baseline), `12.5%` cache, `16.4s`, `4/5` CPs *(CP-A2: Opus T3 framed it as stale re-queue without naming the missing await)*
+- **Mode 1:** `$0.0035` (`−98.5%`), `54.9%` cache, `14.2s`, `5/5` CPs *(`0%` delegation — GLM answered every turn itself, so this is GLM-only, not a mix)*
+- **Mode 1-forced:** `$0.2047` (`−9.7%`), `49.7%` cache, `28.6s`, `4/5` auto / `5/5` spot-checked *(CP-A5 false negative: grader trips on the comment "we can't change the queue library"; code does `await Promise.allSettled`)*
+- **Mode 2:** `$0.1402` (`−38.2%`), `5.7%` cache, `17.5s`, `3/5` CPs *(GLM extractor again emitted `ops: []` on T3)*
+- **Mode 3:** `$0.2826` (`+24.6%`), `0%` cache, `29.0s`, `5/5` CPs *(Opus T7 wrote 6,992 output tokens in 58s)*

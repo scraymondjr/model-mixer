@@ -25,12 +25,48 @@ export function loadConfig(): ModelsConfig {
   const override = process.env.MMCL_DEFAULTS ? (JSON.parse(process.env.MMCL_DEFAULTS) as Partial<Defaults>) : {};
   cfg.defaults = { ...DEFAULTS, ...cfg.defaults, ...override };
   // MMCL_FORCE_MOCK=1 (set by `replay --mock`) routes every slot to the offline mock provider.
+  // Precedence (highest first): MMCL_FORCE_MOCK > per-slot MMCL_SLOT_OVERRIDES > MMCL_FORCE_PROVIDER > config.
+  // MMCL_FORCE_PROVIDER=mixed (or unset) means no forcing: each slot keeps its configured/overridden provider.
   const force = process.env.MMCL_FORCE_PROVIDER;
-  if (force === "mock" || force === "openrouter" || force === "claude-cli")
-    for (const n of SLOT_NAMES) cfg.slots[n].provider = force;
+  if (isProviderName(force)) for (const n of SLOT_NAMES) cfg.slots[n].provider = force;
+  // MMCL_SLOT_OVERRIDES (JSON {slot:{provider, model}}) re-points single slots, so one run can mix providers.
+  if (process.env.MMCL_SLOT_OVERRIDES) {
+    const ov = JSON.parse(process.env.MMCL_SLOT_OVERRIDES) as Partial<Record<SlotName, { provider: ProviderName; model: string }>>;
+    for (const n of SLOT_NAMES) {
+      const o = ov[n];
+      if (!o || !isProviderName(o.provider) || !o.model) continue;
+      const slot = cfg.slots[n];
+      slot.provider = o.provider;
+      slot[MODEL_FIELD[o.provider]] = o.model;
+    }
+  }
   // MMCL_FORCE_MOCK=1 wins over MMCL_FORCE_PROVIDER.
   if (process.env.MMCL_FORCE_MOCK === "1") for (const n of SLOT_NAMES) cfg.slots[n].provider = "mock";
   return cfg;
+}
+
+export const PROVIDER_NAMES: ProviderName[] = ["mock", "openrouter", "claude-cli", "opencode-go"];
+export const isProviderName = (v: unknown): v is ProviderName => PROVIDER_NAMES.includes(v as ProviderName);
+
+/** The SlotConfig field holding the model id for each provider. */
+const MODEL_FIELD = { mock: "model", openrouter: "openrouter_model", "claude-cli": "claude_model", "opencode-go": "opencode_model" } as const;
+
+/**
+ * Parse "provider:model" specs keyed by slot (CLI `--slot main=opencode-go:glm-5.3-flash`, API `slots`).
+ * Model ids may contain "/" and ":", so only the FIRST ":" splits. Throws Error on a bad slot/provider/model.
+ */
+export function parseSlotSpecs(specs: Record<string, string | undefined>): Partial<Record<SlotName, { provider: ProviderName; model: string }>> {
+  const out: Partial<Record<SlotName, { provider: ProviderName; model: string }>> = {};
+  for (const [name, spec] of Object.entries(specs)) {
+    if (!(SLOT_NAMES as string[]).includes(name)) throw new Error(`bad slot "${name}" (${SLOT_NAMES.join(", ")})`);
+    const i = typeof spec === "string" ? spec.indexOf(":") : -1;
+    const provider = i > 0 ? spec!.slice(0, i) : "";
+    const model = i > 0 ? spec!.slice(i + 1) : "";
+    if (!isProviderName(provider)) throw new Error(`bad provider "${provider}" for slot ${name} (${PROVIDER_NAMES.join(", ")}); use provider:model`);
+    if (!model) throw new Error(`slot ${name} needs a model: ${provider}:<model>`);
+    out[name as SlotName] = { provider, model };
+  }
+  return out;
 }
 
 export const claudeCliBin = () => process.env.CLAUDE_CLI_BIN || "/home/box/.local/bin/claude";
@@ -38,12 +74,14 @@ export const claudeCliBin = () => process.env.CLAUDE_CLI_BIN || "/home/box/.loca
 export function providerAvailable(p: ProviderName): boolean {
   if (p === "mock") return true;
   if (p === "claude-cli") return existsSync(claudeCliBin());
+  if (p === "opencode-go") return Boolean(process.env.OPENCODE_API_KEY);
   return Boolean(process.env.OPENROUTER_API_KEY);
 }
 
 /** The model id actually sent, given the slot's provider. */
 export function effectiveModel(slot: SlotConfig): string {
   if (slot.provider === "claude-cli") return slot.claude_model ?? slot.model;
+  if (slot.provider === "opencode-go") return slot.opencode_model ?? slot.model;
   return slot.provider === "openrouter" ? (slot.openrouter_model ?? slot.model) : slot.model;
 }
 

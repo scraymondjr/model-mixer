@@ -3,7 +3,7 @@
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { SLOT_NAMES, effectiveModel, loadConfig, replaysDir } from "./config.js";
+import { SLOT_NAMES, effectiveModel, isProviderName, loadConfig, parseSlotSpecs, replaysDir } from "./config.js";
 import { HttpError, setCacheStateLabel } from "./common.js";
 import { GRADER, gradeScenario, type Replies } from "./grading.js";
 import { SCENARIOS, scenarioIds } from "./scenarios.js";
@@ -13,7 +13,7 @@ import { runTurn } from "./turns.js";
 import { isMockFastMode, resetMockCache, setMockCacheMode, setMockFastMode } from "./providers/mock.js";
 import type {
   CacheState, CallEvent, CheckpointResult, ReplayMode, ReplayModeSummary, ReplayRunRequest, ReplayScenarioSummary,
-  ProviderName, Scenario, SlotName, TraceEvent, TurnSummaryEvent,
+  ProviderName, ReplayProvider, Scenario, SlotName, TraceEvent, TurnSummaryEvent,
 } from "../shared/types.js";
 
 export interface ReplayOptions {
@@ -23,13 +23,16 @@ export interface ReplayOptions {
   cache?: CacheState;
   mock?: boolean;
   /** Force every slot onto this provider for the run (MMCL_FORCE_PROVIDER). Ignored when mock is set. */
-  provider?: ProviderName;
+  provider?: ReplayProvider;
+  /** Per-slot overrides "provider:model" (MMCL_SLOT_OVERRIDES). Beat `provider`; MMCL_FORCE_MOCK / mock beat both. */
+  slots?: Partial<Record<SlotName, string>>;
   /** Output root (default: data/replays, or REPLAYS_DIR). */
   outDir?: string;
   log?: (line: string) => void;
 }
 
-const PROVIDERS: ProviderName[] = ["mock", "openrouter", "claude-cli"];
+const PROVIDER_HELP = "mock, openrouter, claude-cli, opencode-go or mixed";
+const validProvider = (p: unknown) => p === "mixed" || isProviderName(p);
 const MODE_ORDER: ReplayMode[] = ["0", "1", "1-forced", "2", "3"];
 export const CACHE_STATES: CacheState[] = ["cold", "warm", "post_ttl"];
 
@@ -67,6 +70,10 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Input tokens read per output token written (2 decimals); null when nothing was written. */
+export const rereadPerWritten = (input: number, output: number): number | null =>
+  output > 0 ? Math.round((input / output) * 100) / 100 : null;
+
 function percentile(values: number[], p: number): number {
   if (!values.length) return 0;
   const v = [...values].sort((a, b) => a - b);
@@ -94,7 +101,7 @@ type Partial_ = Omit<
 export function metricsFromEvents(events: TraceEvent[]): Pick<
   Partial_,
   | "visible_turns" | "total_calls" | "calls_per_visible_turn" | "input_tokens" | "cached_input_tokens" | "output_tokens"
-  | "cached_pct" | "median_latency_ms" | "p90_latency_ms" | "total_cost_usd" | "est_cost_usd" | "delegation_rate"
+  | "reread_per_written" | "cached_pct" | "median_latency_ms" | "p90_latency_ms" | "total_cost_usd" | "est_cost_usd" | "delegation_rate"
 > {
   const t = computeTotals(events);
   const wall = new Map<number, number>(); // visible turn -> summed latency of every hop
@@ -114,6 +121,7 @@ export function metricsFromEvents(events: TraceEvent[]): Pick<
     input_tokens: t.input_tokens,
     cached_input_tokens: t.cached_input_tokens,
     output_tokens: t.output_tokens,
+    reread_per_written: rereadPerWritten(t.input_tokens, t.output_tokens),
     cached_pct: t.cached_pct,
     median_latency_ms: Math.round(percentile(lat, 0.5)),
     p90_latency_ms: Math.round(percentile(lat, 0.9)),
@@ -180,6 +188,7 @@ async function runMode(sc: Scenario, mode: ReplayMode, o: Required<Pick<ReplayOp
         mock: o.mock,
         run_at: new Date().toISOString(),
         models,
+        providers: Object.fromEntries(SLOT_NAMES.map((n) => [n, cfg.slots[n].provider])) as Record<SlotName, ProviderName>,
         trace_file: traceRel,
         ...metricsFromEvents(readEvents(s0.id)),
       },
@@ -192,7 +201,7 @@ async function runMode(sc: Scenario, mode: ReplayMode, o: Required<Pick<ReplayOp
 
 const CSV_COLS: (keyof ReplayModeSummary)[] = [
   "scenario", "mode", "cache_state", "mock", "run_at", "visible_turns", "total_calls", "calls_per_visible_turn",
-  "input_tokens", "cached_input_tokens", "output_tokens", "cached_pct", "median_latency_ms", "p90_latency_ms",
+  "input_tokens", "cached_input_tokens", "output_tokens", "reread_per_written", "cached_pct", "median_latency_ms", "p90_latency_ms",
   "total_cost_usd", "est_cost_usd", "cost_vs_mode0_pct", "est_cost_vs_mode0_pct", "input_tokens_vs_mode0_pct",
   "delegation_rate", "checkpoints_passed", "checkpoints_total", "cost_per_passed_checkpoint", "est_cost_per_passed_checkpoint",
 ];
@@ -252,7 +261,8 @@ export function runReplay(opts: ReplayOptions): Promise<ReplayScenarioSummary[]>
 async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[]> {
   const cache = opts.cache ?? "warm";
   if (!CACHE_STATES.includes(cache)) throw new HttpError(400, `bad cache "${String(cache)}"`);
-  if (opts.provider !== undefined && !PROVIDERS.includes(opts.provider)) throw new HttpError(400, `bad provider "${String(opts.provider)}" (mock, openrouter, claude-cli)`);
+  if (opts.provider !== undefined && !validProvider(opts.provider)) throw new HttpError(400, `bad provider "${String(opts.provider)}" (${PROVIDER_HELP})`);
+  const overrides = slotOverrides(opts.slots);
   const mock = opts.mock ?? opts.provider === "mock";
   const modes = resolveModes(opts.modes, opts.forcedDelegation ?? false);
   const ids = opts.scenario === "all" ? scenarioIds : [opts.scenario];
@@ -263,7 +273,13 @@ async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[
   const prevFast = isMockFastMode();
   const prevForce = process.env.MMCL_FORCE_MOCK;
   const prevProvider = process.env.MMCL_FORCE_PROVIDER;
-  if (!mock && opts.provider) process.env.MMCL_FORCE_PROVIDER = opts.provider;
+  const prevSlots = process.env.MMCL_SLOT_OVERRIDES;
+  // "mixed" = no forcing; an inherited MMCL_FORCE_PROVIDER must not leak into the run either.
+  if (!mock && opts.provider) {
+    if (opts.provider === "mixed") delete process.env.MMCL_FORCE_PROVIDER;
+    else process.env.MMCL_FORCE_PROVIDER = opts.provider;
+  }
+  if (overrides) process.env.MMCL_SLOT_OVERRIDES = JSON.stringify(overrides);
   if (mock) {
     process.env.MMCL_FORCE_MOCK = "1";
     setMockFastMode(true);
@@ -319,6 +335,8 @@ async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[
   } finally {
     if (prevProvider === undefined) delete process.env.MMCL_FORCE_PROVIDER;
     else process.env.MMCL_FORCE_PROVIDER = prevProvider;
+    if (prevSlots === undefined) delete process.env.MMCL_SLOT_OVERRIDES;
+    else process.env.MMCL_SLOT_OVERRIDES = prevSlots;
     setCacheStateLabel(null);
     setMockCacheMode("warm");
     setMockFastMode(prevFast);
@@ -328,6 +346,15 @@ async function runReplayNow(opts: ReplayOptions): Promise<ReplayScenarioSummary[
     }
   }
   return readReplaySummaries(dir).filter((s) => ids.includes(s.scenario));
+}
+
+function slotOverrides(slots: ReplayOptions["slots"]) {
+  if (!slots || Object.keys(slots).length === 0) return undefined;
+  try {
+    return parseSlotSpecs(slots);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
 }
 
 /** All stored scenario summaries, sorted A, B, C, D. */
@@ -351,11 +378,16 @@ export function optionsFromRequest(body: ReplayRunRequest): ReplayOptions {
     if (body[k] !== undefined && typeof body[k] !== "boolean") throw new HttpError(400, `${k} must be a boolean`);
   const modes = body.modes ?? ["0", "1", "2", "3"];
   resolveModes(modes, body.forced_delegation ?? true); // validate early
-  if (body.provider !== undefined && !PROVIDERS.includes(body.provider)) throw new HttpError(400, "provider must be mock, openrouter or claude-cli");
+  if (body.provider !== undefined && !validProvider(body.provider)) throw new HttpError(400, `provider must be ${PROVIDER_HELP}`);
+  if (body.slots !== undefined && (body.slots === null || typeof body.slots !== "object" || Array.isArray(body.slots)))
+    throw new HttpError(400, "slots must be an object of slot -> provider:model");
+  slotOverrides(body.slots); // validate early
+  const hasSlots = Object.keys(body.slots ?? {}).length > 0;
   return {
     scenario, modes, forcedDelegation: body.forced_delegation ?? true, cache: body.cache ?? "warm",
-    mock: body.mock ?? (body.provider === undefined || body.provider === "mock"),
+    mock: body.mock ?? ((body.provider === undefined && !hasSlots) || body.provider === "mock"),
     ...(body.provider ? { provider: body.provider } : {}),
+    ...(hasSlots ? { slots: body.slots } : {}),
   };
 }
 
@@ -374,7 +406,13 @@ function parseArgs(argv: string[]): ReplayOptions & { help: boolean } {
     else if (a === "--forced-delegation") o.forcedDelegation = true;
     else if (a === "--cache") o.cache = val() as CacheState;
     else if (a === "--mock") o.mock = true;
-    else if (a === "--provider") o.provider = val() as ProviderName;
+    else if (a === "--provider") o.provider = val() as ReplayProvider;
+    else if (a === "--slot") {
+      const v = val();
+      const eq = v.indexOf("=");
+      if (eq <= 0) throw new Error(`--slot needs <name>=<provider>:<model>, got "${v}"`);
+      o.slots = { ...o.slots, [v.slice(0, eq)]: v.slice(eq + 1) };
+    }
     else if (a === "--claude-sub") o.provider = "claude-cli";
     else if (a === "--out") o.outDir = resolve(val());
     else if (a === "--help" || a === "-h") o.help = true;
@@ -388,14 +426,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const o = parseArgs(process.argv.slice(2));
     if (o.help) {
-      console.log("npm run replay -- --scenario A|B|C|D|all --modes 0,1,2,3 [--forced-delegation] [--cache cold|warm|post_ttl] [--mock] [--provider mock|openrouter|claude-cli | --claude-sub] [--out dir]");
+      console.log("npm run replay -- --scenario A|B|C|D|all --modes 0,1,2,3 [--forced-delegation] [--cache cold|warm|post_ttl] [--mock] [--provider mock|openrouter|claude-cli|opencode-go|mixed | --claude-sub] [--slot name=provider:model ...] [--out dir]");
     } else {
       const out = await runReplay({ ...o, log: (l) => console.log(l) });
       for (const s of out) {
         console.log(`\nScenario ${s.scenario} (${s.cache_state}${s.mock ? ", mock" : ""})`);
         console.table(
           s.modes.map((m) => ({
-            mode: m.mode, calls: m.total_calls, "calls/turn": m.calls_per_visible_turn, input: m.input_tokens, "cached%": m.cached_pct,
+            mode: m.mode, calls: m.total_calls, "calls/turn": m.calls_per_visible_turn, input: m.input_tokens, "cached%": m.cached_pct, "re-reads": m.reread_per_written,
             "cost$": m.total_cost_usd, "est$": m.est_cost_usd, "vs M0 %": m.cost_vs_mode0_pct, "deleg": m.delegation_rate,
             cps: `${m.checkpoints_passed}/${m.checkpoints_total}`,
           })),
