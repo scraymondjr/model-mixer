@@ -252,8 +252,19 @@ interface ScoresFile {
 /** Serialize replays: they steer process-wide mock state (cache, fast mode, cache label). */
 let chain: Promise<unknown> = Promise.resolve();
 
+/** Replays queued or running. While > 0 the process-wide provider overrides may be in effect. */
+let activeReplays = 0;
+/**
+ * True from the moment a replay is requested until it settles. The HTTP API uses it to keep live-session
+ * requests (which would silently pick up the replay's forced provider / mock) and a second replay out.
+ */
+export const isReplayRunning = (): boolean => activeReplays > 0;
+
 export function runReplay(opts: ReplayOptions): Promise<ReplayScenarioSummary[]> {
-  const run = chain.then(() => runReplayNow(opts));
+  activeReplays++;
+  const run = chain.then(() => runReplayNow(opts)).finally(() => {
+    activeReplays--;
+  });
   chain = run.catch(() => undefined);
   return run;
 }

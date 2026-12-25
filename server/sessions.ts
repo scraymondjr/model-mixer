@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, rmSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { sessionsDir } from "./config.js";
@@ -39,14 +39,19 @@ export function loadSession(id: string): Session | null {
   return JSON.parse(readFileSync(statePath(id), "utf8")) as Session;
 }
 
+/** Write-then-rename, so a crash or a full disk mid-write never leaves a truncated state file behind. */
 export function saveSession(s: Session): void {
-  writeFileSync(statePath(s.id), JSON.stringify(s, null, 2));
+  const path = statePath(s.id);
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, JSON.stringify(s, null, 2));
+  renameSync(tmp, path);
 }
 
 /** Remove a session's state + trace files (used by the replay runner after copying its trace). */
 export function deleteSession(id: string): void {
   if (!validId(id)) return;
   rmSync(statePath(id), { force: true });
+  rmSync(`${statePath(id)}.tmp`, { force: true });
   rmSync(jsonlPath(id), { force: true });
 }
 
@@ -54,7 +59,17 @@ export function listSessions(): SessionListItem[] {
   if (!existsSync(sessionsDir())) return [];
   return readdirSync(sessionsDir())
     .filter((f) => f.endsWith(".state.json"))
-    .map((f) => JSON.parse(readFileSync(resolve(sessionsDir(), f), "utf8")) as Session)
+    .flatMap((f): Session[] => {
+      // One corrupt or truncated state file must not take the whole session list down.
+      try {
+        const s = JSON.parse(readFileSync(resolve(sessionsDir(), f), "utf8")) as Session;
+        if (s && typeof s === "object" && typeof s.id === "string" && typeof s.created === "string" && Array.isArray(s.transcript)) return [s];
+        console.warn(`skipping session file with an unexpected shape: ${f}`);
+      } catch (e) {
+        console.warn(`skipping unreadable session file ${f}: ${(e as Error).message}`);
+      }
+      return [];
+    })
     .map((s) => ({
       id: s.id,
       created: s.created,
@@ -101,10 +116,19 @@ export function logEvent(e: Unstamped<TraceEvent>): void {
 
 export function readEvents(id: string): TraceEvent[] {
   if (!validId(id) || !existsSync(jsonlPath(id))) return [];
-  return readFileSync(jsonlPath(id), "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as TraceEvent);
+  const out: TraceEvent[] = [];
+  let bad = 0;
+  for (const l of readFileSync(jsonlPath(id), "utf8").split("\n")) {
+    if (!l.trim()) continue;
+    // A half-written line (crash mid-append) is skipped; the rest of the trace stays readable.
+    try {
+      out.push(JSON.parse(l) as TraceEvent);
+    } catch {
+      bad++;
+    }
+  }
+  if (bad) console.warn(`trace ${id}: skipped ${bad} unparseable line(s)`);
+  return out;
 }
 
 export function readRawJsonl(id: string): string | null {

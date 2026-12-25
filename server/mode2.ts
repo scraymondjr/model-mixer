@@ -724,6 +724,7 @@ export async function runMode2Turn(
     const retry = await extract([...exMessages, { role: "assistant", content: lastExtractorText }, { role: "user", content: why }]);
     // Keep whichever attempt left fewer hard errors (ties favour the retry); an empty attempt never beats one that applied ops.
     if (prev.applied.length === 0 && retry.applied.length > 0) outcome = retry;
+    else if (retry.applied.length === 0 && prev.applied.length > 0) outcome = prev;
     else if (retry.hardErrors.length <= prev.hardErrors.length && !callFailed(retry)) outcome = retry;
     else outcome = prev;
   }

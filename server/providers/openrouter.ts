@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatRequest, ChatResult, ToolCall } from "../../shared/types.js";
+import { callTimeoutMs } from "../config.js";
 import type { Prices, Provider } from "./types.js";
 
 const URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -32,6 +33,21 @@ export function redact(s: string): string {
     if (k && k.length >= 8) out = out.split(k).join("[redacted]");
   }
   return out.replace(/sk-[A-Za-z0-9_-]{16,}/g, "[redacted]");
+}
+
+/** Readable text of an OpenAI-style `error` value (string, or { message, code }). */
+function errorText(err: unknown): string {
+  if (typeof err === "string") return err;
+  const e = (err ?? {}) as { message?: unknown; code?: unknown };
+  const msg = typeof e.message === "string" && e.message ? e.message : JSON.stringify(err);
+  return `${e.code !== undefined ? `[${String(e.code)}] ` : ""}${msg}`.slice(0, 500);
+}
+
+/** A fetch / body-read failure as a provider error; timeouts (AbortSignal.timeout) get a clear message. */
+export function requestError(label: string, e: unknown, timeoutMs: number): Error {
+  const err = e as Error;
+  if (err?.name === "TimeoutError" || err?.name === "AbortError") return new Error(`${label} request timed out after ${timeoutMs} ms`);
+  return new Error(redact(`${label} request failed: ${err?.message ?? String(e)}`));
 }
 
 /**
@@ -92,6 +108,12 @@ export async function readCompletion(
             continue;
           }
           chunks.push(j);
+          // A mid-stream failure arrives as an error chunk on a 200 response: it is a failed call, not a short reply.
+          const streamErr = j?.error ?? j?.choices?.[0]?.error;
+          if (streamErr) {
+            await reader.cancel().catch(() => {});
+            throw new Error(`provider returned an error mid-stream: ${errorText(streamErr)}`);
+          }
           if (j.usage) usage = j.usage;
           const delta = j.choices?.[0]?.delta;
           if (delta?.content) {
@@ -116,6 +138,10 @@ export async function readCompletion(
     } else {
       const j: any = await res.json();
       rawResponse = j;
+      // HTTP 200 does not mean success: an error body or a reply without choices must never look like an empty answer.
+      const bodyErr = j?.error ?? j?.choices?.[0]?.error;
+      if (bodyErr) throw new Error(`provider returned an error body: ${errorText(bodyErr)}`);
+      if (!Array.isArray(j?.choices) || j.choices.length === 0) throw new Error("provider returned no choices (empty completion)");
       text = j.choices?.[0]?.message?.content ?? "";
       usage = j.usage;
       for (const [i, tc] of (j.choices?.[0]?.message?.tool_calls ?? []).entries())
@@ -157,22 +183,26 @@ export function createOpenRouterProvider(getPrices: (model: string) => Prices | 
         body.cache_control = { type: "ephemeral" };
 
       const start = performance.now();
+      const timeoutMs = callTimeoutMs();
       let res: Response;
       try {
         res = await fetch(URL, {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (e) {
-        throw new Error(redact(`OpenRouter request failed: ${(e as Error).message}`));
+        throw requestError("OpenRouter", e, timeoutMs);
       }
       if (!res.ok) {
         const t = await res.text().catch(() => "");
         throw new Error(redact(`OpenRouter ${res.status}: ${t.slice(0, 500)}`));
       }
 
-      const { text, ttft, usage, toolCalls, rawResponse } = await readCompletion(res, stream, start, onToken);
+      const { text, ttft, usage, toolCalls, rawResponse } = await readCompletion(res, stream, start, onToken).catch((e: unknown) => {
+        throw (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError" ? requestError("OpenRouter", e, timeoutMs) : new Error(redact(`OpenRouter: ${(e as Error).message}`));
+      });
       const latency = Math.round(performance.now() - start);
 
       const input = usage?.prompt_tokens ?? 0;

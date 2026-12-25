@@ -113,7 +113,8 @@ test("upsert dedupes by (kind, normalized value), bumps version only when code c
   assert.equal(repo.value, "https://github.com/Acme/Widgets", "value stays verbatim as first seen");
   assert.equal(repo.source, "user");
   // Changed content -> version 2 with the new body; unchanged artifacts keep version 1.
-  art.upsertSessionArtifacts(s, art.extractArtifactsFromText("```ts server/a.ts\nv2\n```", 5, "assistant"));
+  // (From the user: an assistant re-emission never replaces a user-supplied block; see tests/hardening.test.ts, F9.)
+  art.upsertSessionArtifacts(s, art.extractArtifactsFromText("```ts server/a.ts\nv2\n```", 5, "user"));
   const block = s.artifacts!.find((a) => a.kind === "code_block")!;
   assert.deepEqual([block.version, block.content], [2, "v2"]);
   assert.equal(s.artifacts!.length, 3);

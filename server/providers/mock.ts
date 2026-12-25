@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ChatRequest, ChatResult, ChatMessage, ToolCall } from "../../shared/types.js";
 import type { Provider } from "./types.js";
 import { mockExtract, mockSummarize } from "./mock-state.js";
@@ -13,6 +14,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Cache key covers everything that makes a message byte-different, incl. tool calls / tool_call_id.
 const key = (m: ChatMessage) =>
   `${m.role}\u0000${m.content}\u0000${m.tool_call_id ?? ""}\u0000${m.tool_calls ? JSON.stringify(m.tool_calls) : ""}`;
+// The cache keeps a fixed-size hash per message, never the message text, so memory does not grow with transcript size.
+const sig = (s: string) => createHash("sha1").update(s).digest("base64");
+/** Requests remembered per model for the simulated prefix cache; older ones are forgotten (like an expired cache entry). */
+export const MOCK_CACHE_MAX_REQUESTS = 200;
 const oneLine = (s: string, n: number) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -128,6 +133,16 @@ export const getMockCacheMode = () => cacheMode;
 export function resetMockCache(): void {
   seen.clear();
 }
+/** Size of the simulated cache (for tests and diagnostics): remembered requests per model, and the largest stored key. */
+export function mockCacheStats(): { requests: Record<string, number>; max_key_chars: number } {
+  const requests: Record<string, number> = {};
+  let max = 0;
+  for (const [model, history] of seen) {
+    requests[model] = history.length;
+    for (const keys of history) for (const k of keys) max = Math.max(max, k.length);
+  }
+  return { requests, max_key_chars: max };
+}
 /** Fast mode: no real sleeping; latency_ms / ttft_ms are still simulated from the same formula. */
 export function setMockFastMode(on: boolean): void {
   fastMode = on;
@@ -141,7 +156,7 @@ export function createMockProvider(): Provider {
     async chat(req: ChatRequest, onToken) {
       const start = performance.now();
       const toolsKey = req.tools?.length ? JSON.stringify(req.tools) : "";
-      const keys = req.messages.map((m, i) => (i === 0 ? `${toolsKey}\u0001${key(m)}` : key(m)));
+      const keys = req.messages.map((m, i) => sig(i === 0 ? `${toolsKey}\u0001${key(m)}` : key(m)));
       const history = seen.get(req.model) ?? [];
 
       // Longest matching message prefix against any earlier request to this model.
@@ -154,6 +169,7 @@ export function createMockProvider(): Provider {
       if (cacheMode === "cold") best = 0; // cold: every call is a first call on its prefix
       else {
         history.push(keys);
+        if (history.length > MOCK_CACHE_MAX_REQUESTS) history.splice(0, history.length - MOCK_CACHE_MAX_REQUESTS);
         seen.set(req.model, history);
       }
 

@@ -25,15 +25,22 @@ export async function runTurn(
   req: TurnRequest,
   onToken?: (t: string) => void,
 ): Promise<TurnResponse> {
-  const text = (req.text ?? "").trim();
+  // The body is untrusted JSON: check the types before using them (a wrong type is a 400, never a 500).
+  const raw = req as { text?: unknown; slot?: unknown; attachments?: unknown };
+  if (raw.text !== undefined && raw.text !== null && typeof raw.text !== "string") throw new HttpError(400, "text must be a string");
+  const text = (raw.text ?? "").trim();
   if (!text) throw new HttpError(400, "text is required");
   if (![0, 1, 2, 3].includes(s.mode)) throw new HttpError(400, `unknown mode ${String(s.mode)}`);
-  const slotName: SlotName = req.slot ?? "main";
-  if (!SLOT_NAMES.includes(slotName)) throw new HttpError(400, `unknown slot: ${slotName}`);
+  if (raw.slot !== undefined && raw.slot !== null && (typeof raw.slot !== "string" || !SLOT_NAMES.includes(raw.slot as SlotName)))
+    throw new HttpError(400, `unknown slot: ${typeof raw.slot === "string" ? raw.slot.slice(0, 40) : typeof raw.slot}`);
+  const slotName: SlotName = (raw.slot as SlotName | null | undefined) ?? "main";
   const cfg = loadConfig();
   const slot = cfg.slots[slotName];
-  const attachments = req.attachments ?? [];
-  for (const a of attachments) if (!(a in s.attachments)) throw new HttpError(400, `unknown attachment: ${a}`);
+  if (raw.attachments !== undefined && raw.attachments !== null && (!Array.isArray(raw.attachments) || raw.attachments.some((a) => typeof a !== "string")))
+    throw new HttpError(400, "attachments must be an array of attachment names");
+  const attachments = (raw.attachments as string[] | null | undefined) ?? [];
+  // Own properties only: "toString" / "constructor" are not attachments.
+  for (const a of attachments) if (!Object.hasOwn(s.attachments, a)) throw new HttpError(400, `unknown attachment: ${a}`);
   if (!providerAvailable(slot.provider))
     throw new HttpError(409, `provider "${slot.provider}" is not configured (set its key in .env)`);
 
@@ -43,7 +50,7 @@ export async function runTurn(
   // user text + attachments before the turn runs (so the responder can already be bound to them), the reply after.
   const turnNo = nextTurnNumber(s);
   recordArtifacts(s, text, turnNo, "user");
-  for (const a of attachments) recordArtifacts(s, s.attachments[a] ?? "", turnNo, "attachment");
+  for (const a of attachments) recordArtifacts(s, Object.hasOwn(s.attachments, a) ? (s.attachments[a] ?? "") : "", turnNo, "attachment");
   const res = await runModeTurn(s, { text, slot: slotName, attachments }, onToken);
   recordArtifacts(s, res.reply.text, res.turn, "assistant");
   saveSession(s);

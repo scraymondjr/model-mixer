@@ -121,12 +121,17 @@ export function upsertSessionArtifacts(s: Session, extracted: ExtractedArtifact[
     const key = artifactKey(e);
     const cur = byKey.get(key);
     if (cur) {
+      const contentChanged = e.content !== undefined && e.content !== cur.content;
+      // Provenance: what the user typed or attached is the reference copy. An assistant reply that re-emits the block
+      // (often a partial or rewritten snippet) must not replace it; the stored content, source and turn stay as they are.
+      if (contentChanged && cur.content !== undefined && e.source === "assistant" && (cur.source === "user" || cur.source === "attachment")) continue;
       cur.updated_at = now;
       cur.source_turn = e.source_turn;
       if (e.context) cur.context = e.context;
-      if (e.content !== undefined && e.content !== cur.content) {
+      if (contentChanged) {
         cur.content = e.content;
         cur.version += 1;
+        cur.source = e.source; // source always names who supplied the content that is stored
       }
     } else {
       const a: SessionArtifact = {
@@ -221,12 +226,13 @@ export async function askArtifacts(
 
 /** Artifacts rendered verbatim for a prompt: values and full code-block bodies (capped). */
 export function renderVerbatimArtifacts(artifacts: SessionArtifact[], maxItems = 20, maxCode = 4000): string {
-  return artifacts
-    .slice(-maxItems)
-    .map((a) =>
-      a.content !== undefined
-        ? `[${a.id} · code_block · ${a.value} · v${a.version}]\n${a.content.length > maxCode ? `${a.content.slice(0, maxCode)}\n[…truncated]` : a.content}`
-        : `[${a.id} · ${a.kind}] ${a.value}${a.context ? `   (${clip(a.context, 70)})` : ""}`,
-    )
-    .join("\n");
+  const shown = maxItems > 0 ? artifacts.slice(-maxItems) : [];
+  const lines = shown.map((a) =>
+    a.content !== undefined
+      ? `[${a.id} · code_block · ${a.value} · v${a.version}]\n${a.content.length > maxCode ? `${a.content.slice(0, maxCode)}\n[…truncated]` : a.content}`
+      : `[${a.id} · ${a.kind}] ${a.value}${a.context ? `   (${clip(a.context, 70)})` : ""}`,
+  );
+  // Never drop older artifacts silently: say how many are missing so the model does not assume the list is complete.
+  if (artifacts.length > shown.length) lines.unshift(`(+${artifacts.length - shown.length} older artifacts omitted; they are still in the session's artifact registry)`);
+  return lines.join("\n");
 }

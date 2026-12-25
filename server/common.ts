@@ -11,7 +11,7 @@ export const BASE_SYSTEM =
   "You are a helpful assistant in a multi-model testbench. Answer the user's current message clearly and concisely.";
 
 export class HttpError extends Error {
-  constructor(public status: 400 | 404 | 405 | 409 | 502, message: string) {
+  constructor(public status: 400 | 403 | 404 | 405 | 409 | 415 | 502, message: string) {
     super(message);
   }
 }
@@ -67,7 +67,7 @@ export function turnSummary(
 
 export function withAttachments(s: Session, text: string, names?: string[]): string {
   if (!names?.length) return text;
-  const blocks = names.map((n) => `\n\n[attachment: ${n}]\n${s.attachments[n] ?? ""}`);
+  const blocks = names.map((n) => `\n\n[attachment: ${n}]\n${Object.hasOwn(s.attachments, n) ? s.attachments[n] : ""}`);
   return text + blocks.join("");
 }
 

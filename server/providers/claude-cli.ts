@@ -1,7 +1,7 @@
 // Provider that shells out to the Claude Code CLI (`claude -p`) using the user's subscription auth.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { claudeCliBin } from "../config.js";
+import { callTimeoutMs, claudeCliBin } from "../config.js";
 import type { ChatMessage, ChatRequest, ChatResult, ToolCall } from "../../shared/types.js";
 import { redact } from "./openrouter.js";
 import type { Provider } from "./types.js";
@@ -86,16 +86,54 @@ export function buildClaudeCliInvocation(req: ChatRequest): ClaudeCliInvocation 
   return { args, stdin: prompt };
 }
 
-/** Spawns the CLI (no shell); the prompt goes through stdin, never argv. Inherits env (OAuth token). */
+/** Provider API keys the CLI child must not see: with one of them set, `claude -p` may bill that key instead of the subscription. */
+export const CLAUDE_CLI_DROPPED_ENV = [
+  "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENCODE_API_KEY", "TYPESAFE_API_KEY",
+] as const;
+
+/**
+ * Environment for the CLI child: the parent's env (incl. CLAUDE_CODE_OAUTH_TOKEN) minus provider API keys.
+ * CLAUDE_CLI_PASS_API_KEY=1 passes everything through unchanged.
+ */
+export function claudeCliEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out = { ...env };
+  if (env.CLAUDE_CLI_PASS_API_KEY === "1") return out;
+  for (const k of CLAUDE_CLI_DROPPED_ENV) delete out[k];
+  return out;
+}
+
+/** Grace period between SIGTERM and SIGKILL when a CLI call runs past the timeout. */
+const KILL_GRACE_MS = 2000;
+
+/**
+ * Spawns the CLI (no shell); the prompt goes through stdin, never argv. Inherits env (OAuth token) minus API keys.
+ * A call that outlives MMCL_CALL_TIMEOUT_MS is rejected and the child is stopped (SIGTERM, then SIGKILL).
+ */
 export const defaultRunner: ClaudeCliRunner = (inv) =>
   new Promise((resolve, reject) => {
-    const child = spawn(claudeCliBin(), inv.args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+    const child = spawn(claudeCliBin(), inv.args, { stdio: ["pipe", "pipe", "pipe"], env: claudeCliEnv() });
+    const timeoutMs = callTimeoutMs();
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, KILL_GRACE_MS).unref();
+      reject(new Error(`claude CLI timed out after ${timeoutMs} ms`));
+    }, timeoutMs);
     child.stdout.setEncoding("utf8").on("data", (d: string) => (stdout += d));
     child.stderr.setEncoding("utf8").on("data", (d: string) => (stderr += d));
-    child.on("error", (e) => reject(new Error(redact(`claude CLI failed to start: ${e.message}`))));
-    child.on("close", (code) => resolve({ stdout, stderr, code }));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(redact(`claude CLI failed to start: ${e.message}`)));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (!timedOut) resolve({ stdout, stderr, code });
+    });
     child.stdin.on("error", () => {});
     child.stdin.end(inv.stdin);
   });

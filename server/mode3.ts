@@ -111,6 +111,7 @@ async function refreshSummary(s: Session, turn: number, stats: TurnStats, throug
   const messages = buildSummarizerMessages(s, prev?.text ?? "", turns, target);
   let next: RollingSummary | undefined;
   let trimmed = false;
+  let empty = false;
   try {
     await callModel(s, turn, stats, {
       role: "summarizer",
@@ -119,13 +120,27 @@ async function refreshSummary(s: Session, turn: number, stats: TurnStats, throug
       temperature: 0,
       max_tokens: target * 2,
       extras: (r) => {
-        const capped = enforceSummaryCap(r.text, target);
+        const capped = enforceSummaryCap(typeof r.text === "string" ? r.text : "", target);
+        if (!capped.text) {
+          // An empty reply is a failed refresh, never a new summary: keep the old one and do not advance.
+          empty = true;
+          return { summary_text: prev?.text ?? "", summary_covers_through_turn: prev?.covers_through_turn ?? 0 };
+        }
         trimmed = capped.trimmed;
         next = { text: capped.text, covers_through_turn: through, approx_tokens: estTokens(capped.text), updated_at_turn: turn };
         return { summary_text: next.text, summary_covers_through_turn: through };
       },
     });
   } catch {
+    return;
+  }
+  if (empty) {
+    logEvent({
+      session: s.id,
+      event: "error",
+      turn,
+      message: `summarizer returned an empty summary for turns ${from}-${through}; the previous summary is kept and the next turn retries`,
+    });
     return;
   }
   if (!next) return;

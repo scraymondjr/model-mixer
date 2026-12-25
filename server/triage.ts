@@ -144,7 +144,9 @@ export async function ingestMonitorEvent(s: Session, input: MonitorEventRequest)
     payload,
     payload_hash,
   };
-  const prevPayload = [...list].reverse().find((r) => r.source === source)?.payload;
+  // An event whose escalation turn failed (escalated_turn === null) never reached the coordinator, so it is not a
+  // valid "previous payload" to diff a retry against.
+  const prevPayload = [...list].reverse().find((r) => r.source === source && r.escalated_turn !== null)?.payload;
 
   const finish = (rec: MonitorEventRecord): void => {
     saveSession(s);
@@ -161,6 +163,7 @@ export async function ingestMonitorEvent(s: Session, input: MonitorEventRequest)
     finish(rec);
     return { event: rec };
   }
+  const prevHash = hashes[source];
   hashes[source] = payload_hash;
   const touched = recordArtifacts(s, payload, turn, "monitor");
 
@@ -220,6 +223,10 @@ export async function ingestMonitorEvent(s: Session, input: MonitorEventRequest)
     return { event: rec, reply };
   } catch (e) {
     rec.escalated_turn = null;
+    // Fail-open: the coordinator never saw this payload, so a monitor retry of the same payload must be
+    // re-evaluated instead of being dropped as unchanged. Put the source's previous stage-1 hash back.
+    if (prevHash === undefined) delete hashes[source];
+    else hashes[source] = prevHash;
     finish(rec);
     throw e;
   }

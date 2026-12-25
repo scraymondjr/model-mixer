@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import "dotenv/config";
 import type { Defaults, ModelsConfig, ProviderName, SlotConfig, SlotName } from "../shared/types.js";
 
@@ -69,7 +69,33 @@ export function parseSlotSpecs(specs: Record<string, string | undefined>): Parti
   return out;
 }
 
-export const claudeCliBin = () => process.env.CLAUDE_CLI_BIN || "/home/box/.local/bin/claude";
+/** Where the Claude CLI was installed on the original dev box; still preferred when it exists. */
+export const LEGACY_CLAUDE_CLI_BIN = "/home/box/.local/bin/claude";
+
+/**
+ * Claude CLI binary: CLAUDE_CLI_BIN, else the legacy dev-box path when it exists, else the first `claude` on PATH.
+ * When nothing is found the legacy path is returned, so providerAvailable("claude-cli") is simply false.
+ */
+export function resolveClaudeCliBin(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string {
+  const explicit = env.CLAUDE_CLI_BIN?.trim();
+  if (explicit) return explicit;
+  if (exists(LEGACY_CLAUDE_CLI_BIN)) return LEGACY_CLAUDE_CLI_BIN;
+  const names = process.platform === "win32" ? ["claude.exe", "claude.cmd", "claude"] : ["claude"];
+  for (const dir of (env.PATH ?? "").split(delimiter).filter(Boolean))
+    for (const n of names) {
+      const candidate = join(dir, n);
+      if (exists(candidate)) return candidate;
+    }
+  return LEGACY_CLAUDE_CLI_BIN;
+}
+export const claudeCliBin = () => resolveClaudeCliBin();
+
+/** Upper bound for one provider call (MMCL_CALL_TIMEOUT_MS, default 5 minutes), so a hung call cannot hold a session lock forever. */
+export const DEFAULT_CALL_TIMEOUT_MS = 300_000;
+export function callTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.MMCL_CALL_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_CALL_TIMEOUT_MS;
+}
 
 export function providerAvailable(p: ProviderName): boolean {
   if (p === "mock") return true;

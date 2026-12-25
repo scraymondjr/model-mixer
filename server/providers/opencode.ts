@@ -1,5 +1,6 @@
 import type { ChatRequest, ChatResult } from "../../shared/types.js";
-import { computeCost, readCompletion, redact, toWireMessages } from "./openrouter.js";
+import { callTimeoutMs } from "../config.js";
+import { computeCost, readCompletion, redact, requestError, toWireMessages } from "./openrouter.js";
 import type { Prices, Provider } from "./types.js";
 
 const DEFAULT_BASE = "https://opencode.ai/zen/go/v1";
@@ -32,6 +33,7 @@ export function createOpenCodeProvider(getPrices: (model: string) => Prices | un
       if (req.temperature != null) body.temperature = req.temperature;
 
       const start = performance.now();
+      const timeoutMs = callTimeoutMs();
       let res: Response;
       try {
         res = await fetch(url, {
@@ -43,16 +45,19 @@ export function createOpenCodeProvider(getPrices: (model: string) => Prices | un
             "x-opencode-session": req.session_id ?? "model-mixer",
           },
           body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (e) {
-        throw new Error(redact(`OpenCode Go request failed: ${(e as Error).message}`));
+        throw requestError("OpenCode Go", e, timeoutMs);
       }
       if (!res.ok) {
         const t = await res.text().catch(() => "");
         throw new Error(redact(`OpenCode Go ${res.status}: ${t.slice(0, 500)}`));
       }
 
-      const { text, ttft, usage, toolCalls, rawResponse } = await readCompletion(res, stream, start, onToken);
+      const { text, ttft, usage, toolCalls, rawResponse } = await readCompletion(res, stream, start, onToken).catch((e: unknown) => {
+        throw (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError" ? requestError("OpenCode Go", e, timeoutMs) : new Error(redact(`OpenCode Go: ${(e as Error).message}`));
+      });
       const latency = Math.round(performance.now() - start);
 
       const input = usage?.prompt_tokens ?? 0;

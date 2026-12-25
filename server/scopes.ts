@@ -33,6 +33,16 @@ export function normalizeScopeId(raw: unknown): string {
   return `scope:${slug.toLowerCase()}`;
 }
 
+/**
+ * Slugs that cannot name a scope. Scopes persist as <slug>.json next to workspace.json (Charter + Registry), so a
+ * scope called "workspace" would be overwritten by that file on every save.
+ */
+export const RESERVED_SCOPE_SLUGS: readonly string[] = ["workspace"];
+function notReserved(id: string): string {
+  if (RESERVED_SCOPE_SLUGS.includes(id.slice(6))) throw new HttpError(400, `scope id "${id}" is reserved; choose another id`);
+  return id;
+}
+
 /** Concrete id for a write: scope:* is rejected with 405 (never a write target). */
 export function concreteWriteTarget(raw: unknown): string {
   if (isVirtualScopeId(raw)) throw new HttpError(405, READ_ONLY_MSG);
@@ -98,7 +108,7 @@ export class ScopeStore {
   /** Seed/import a full record verbatim (fixtures, loaders). Not exposed over HTTP. */
   putScope(rec: ScopeRecord): ScopeRecord {
     const r = clone(rec);
-    r.id = normalizeScopeId(r.id);
+    r.id = notReserved(normalizeScopeId(r.id));
     this.scopes.set(r.id, r);
     this.persist(r);
     return r;
@@ -106,7 +116,7 @@ export class ScopeStore {
 
   createScope(input: { id: unknown; title?: unknown; status?: unknown; summary?: unknown }): ScopeRecord {
     if (isVirtualScopeId(input.id)) throw new HttpError(400, CREATE_MSG);
-    const id = normalizeScopeId(input.id);
+    const id = notReserved(normalizeScopeId(input.id));
     if (this.scopes.has(id)) throw new HttpError(409, `${id} already exists`);
     const status = this.parseStatus(input.status, "active");
     if (input.title !== undefined && typeof input.title !== "string") throw new HttpError(400, "title must be a string");

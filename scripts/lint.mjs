@@ -29,20 +29,23 @@ function checkFile(filePath, sourceText) {
     violations.push(`${rel}:${line + 1}:${character + 1}  no-use-effect: ${reason}`);
   };
 
+  // The whole effect-hook family is forbidden: the layout / insertion variants are the same escape hatch.
+  const FORBIDDEN = new Set(["useEffect", "useLayoutEffect", "useInsertionEffect"]);
+
   function visit(node) {
     if (ts.isImportSpecifier(node)) {
       const imported = (node.propertyName ?? node.name).text;
-      if (imported === "useEffect") report(node, "importing useEffect is forbidden");
-    } else if (ts.isPropertyAccessExpression(node) && node.name.text === "useEffect") {
-      report(node, "accessing .useEffect is forbidden");
+      if (FORBIDDEN.has(imported)) report(node, `importing ${imported} is forbidden`);
+    } else if (ts.isPropertyAccessExpression(node) && FORBIDDEN.has(node.name.text)) {
+      report(node, `accessing .${node.name.text} is forbidden`);
     } else if (
       ts.isElementAccessExpression(node) &&
       ts.isStringLiteral(node.argumentExpression) &&
-      node.argumentExpression.text === "useEffect"
+      FORBIDDEN.has(node.argumentExpression.text)
     ) {
-      report(node, "indexing ['useEffect'] is forbidden");
-    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useEffect") {
-      report(node, "calling useEffect() is forbidden");
+      report(node, `indexing ['${node.argumentExpression.text}'] is forbidden`);
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && FORBIDDEN.has(node.expression.text)) {
+      report(node, `calling ${node.expression.text}() is forbidden`);
     }
     ts.forEachChild(node, visit);
   }
@@ -58,4 +61,4 @@ if (violations.length > 0) {
   console.error("Lint failed:\n" + violations.join("\n"));
   process.exit(1);
 }
-console.log("Lint passed (no useEffect in src/).");
+console.log("Lint passed (no useEffect / useLayoutEffect / useInsertionEffect in src/).");
